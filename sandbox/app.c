@@ -385,7 +385,7 @@ pl_app_load(plApiRegistryI* ptApiRegistry, plAppData* ptAppData)
 
     // defaults
     ptAppData->tSelectedEntity.uData = UINT64_MAX;
-    ptAppData->bShowEntityMarkers = true;
+    ptAppData->bShowEntityMarkers = false;
 
     gptConfig->load_from_disk(NULL);
 

@@ -7330,7 +7330,10 @@ pl__renderer_probe_update_all(plScene* ptScene)
     const plProbeSample* ptSky = &ptScene->tDefaultProbeData.sbtSamples[0];
     bool bSkyPending = ptScene->bProbeRefreshPending || !ptSky->bInitialized || ptSky->bFiltering || ptSky->uDirtyFaces || ptSky->bRefreshPending;
     bool bActive = uReady < uSamples || uRealtime || bSkyPending;
-    gptScreenLog->add_message_ex((uint64_t)(uintptr_t)ptScene, 10.0, bActive ? PL_COLOR_32_YELLOW : PL_COLOR_32_GREEN, 1.0f, "Probe Capture %s (%s): %u/%u ready, %u baked, %u filtering, %u real time%s", bActive ? "Active" : "Inactive", ptScene->pcName, uReady, uSamples, uBaked, uFiltering, uRealtime, bSkyPending ? " / sky pending" : "");
+    if(bActive)
+    {
+        gptScreenLog->add_message_ex((uint64_t)(uintptr_t)ptScene, 3.0, bActive ? PL_COLOR_32_YELLOW : PL_COLOR_32_GREEN, 1.0f, "Probe Capture %s (%s): %u/%u ready, %u baked, %u filtering, %u real time%s", "Active", ptScene->pcName, uReady, uSamples, uBaked, uFiltering, uRealtime, bSkyPending ? " / sky pending" : "");
+    }
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
 
