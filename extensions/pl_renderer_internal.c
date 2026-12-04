@@ -5704,23 +5704,23 @@ pl__render_view_bloom_pass(plView* ptView)
 static void
 pl__cloud_release_low_resolution(plView* ptView)
 {
-    pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->tCloudLowResTexture);
-    if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tCloudLowResTexture))
-        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tCloudLowResTexture);
-    ptView->tCloudLowResTexture = (plTextureHandle){0};
+    pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->tClouds.tLowResTexture);
+    if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tClouds.tLowResTexture))
+        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tClouds.tLowResTexture);
+    ptView->tClouds.tLowResTexture = (plTextureHandle){0};
     for(uint32_t i = 0; i < 2; i++)
     {
-        pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->atCloudHistory[i]);
-        pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->atCloudDistance[i]);
-        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->atCloudHistory[i]))
-            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->atCloudHistory[i]);
-        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->atCloudDistance[i]))
-            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->atCloudDistance[i]);
-        ptView->atCloudHistory[i] = (plTextureHandle){0};
-        ptView->atCloudDistance[i] = (plTextureHandle){0};
+        pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->tClouds.atHistory[i]);
+        pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->tClouds.atDistance[i]);
+        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tClouds.atHistory[i]))
+            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tClouds.atHistory[i]);
+        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tClouds.atDistance[i]))
+            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tClouds.atDistance[i]);
+        ptView->tClouds.atHistory[i] = (plTextureHandle){0};
+        ptView->tClouds.atDistance[i] = (plTextureHandle){0};
     }
-    ptView->bCloudHistoryValid = false;
-    ptView->uCloudHistoryIndex = 0;
+    ptView->tClouds.bHistoryValid = false;
+    ptView->tClouds.uHistoryIndex = 0;
 }
 
 static void
@@ -5772,23 +5772,23 @@ pl__cloud_ensure_shadows(plScene* ptScene)
 static void
 pl__cloud_ensure_low_resolution(plView* ptView)
 {
-    if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tCloudLowResTexture))
+    if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tClouds.tLowResTexture))
         return;
     plTextureDesc tDesc = gptGfx->get_texture(gptData->ptDevice, ptView->tFinalTexture)->tDesc;
     tDesc.tDimensions.x = ceilf(tDesc.tDimensions.x / 2.0f);
     tDesc.tDimensions.y = ceilf(tDesc.tDimensions.y / 2.0f);
     tDesc.eUsage = PL_TEXTURE_USAGE_STORAGE | PL_TEXTURE_USAGE_SAMPLED;
     tDesc.pcDebugName = "half resolution cloud radiance and transmittance";
-    gptStarter->create_texture(&tDesc, NULL, 0, &ptView->tCloudLowResTexture);
+    gptStarter->create_texture(&tDesc, NULL, 0, &ptView->tClouds.tLowResTexture);
     for(uint32_t i = 0; i < 2; i++)
     {
         tDesc.pcDebugName = "cloud temporal radiance and transmittance";
-        gptStarter->create_texture(&tDesc, NULL, 0, &ptView->atCloudHistory[i]);
+        gptStarter->create_texture(&tDesc, NULL, 0, &ptView->tClouds.atHistory[i]);
     }
     tDesc.eFormat = PL_FORMAT_R32G32_FLOAT;
     tDesc.pcDebugName = "cloud representative distance and source depth";
     for(uint32_t i = 0; i < 2; i++)
-        gptStarter->create_texture(&tDesc, NULL, 0, &ptView->atCloudDistance[i]);
+        gptStarter->create_texture(&tDesc, NULL, 0, &ptView->tClouds.atDistance[i]);
 }
 
 static void
@@ -5797,31 +5797,31 @@ pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
     pl__cloud_ensure_low_resolution(ptView);
     plScene* ptScene = ptView->ptParentScene;
     const uint32_t uFrame = gptGfx->get_current_frame_index();
-    const uint32_t uCurrent = ptView->uCloudHistoryIndex;
+    const uint32_t uCurrent = ptView->tClouds.uHistoryIndex;
     const uint32_t uPrevious = 1 - uCurrent;
     const plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
-    const float fDelta = ptScene->tSceneData.g_time - ptView->fCloudHistoryTime;
+    const float fDelta = ptScene->tSceneData.g_time - ptView->tClouds.fHistoryTime;
     const bool bTemporal = ptEnvironment->fCloudTemporalBlend > 0.0f && fabsf(ptView->tViewData.tCameraProjection[0].d[15]) < 0.5f;
     const plVec3 tCamera = ptView->tViewData.tCameraPos.xyz;
     const plVec3 tForward = pl_mul_mat4_vec4(&ptView->tViewData.tCameraViewInv[0], (plVec4){0, 0, 1, 0}).xyz;
-    const bool bHistory = bTemporal && ptView->bCloudHistoryValid && ptView->ulCloudHistoryFrame + 1 == gptIO->ulFrameCount && fDelta >= 0.0f && fDelta < 0.25f &&
-        ptView->tCloudHistorySize.x == ptView->tTargetSize.x && ptView->tCloudHistorySize.y == ptView->tTargetSize.y &&
-        memcmp(&ptView->tCloudHistoryEnvironment, ptEnvironment, sizeof(*ptEnvironment)) == 0 &&
-        memcmp(&ptView->tCloudHistoryProjection, &ptView->tViewData.tCameraProjection[0], sizeof(plMat4)) == 0 &&
-        pl_length_vec3(pl_sub_vec3(tCamera, ptView->tCloudHistoryCamera)) * ptScene->tSceneData.fAtmosphereConversion < 0.5f &&
-        pl_dot_vec3(tForward, ptView->tCloudHistoryForward) > 0.9f;
+    const bool bHistory = bTemporal && ptView->tClouds.bHistoryValid && ptView->tClouds.ulHistoryFrame + 1 == gptIO->ulFrameCount && fDelta >= 0.0f && fDelta < 0.25f &&
+        ptView->tClouds.tHistorySize.x == ptView->tTargetSize.x && ptView->tClouds.tHistorySize.y == ptView->tTargetSize.y &&
+        memcmp(&ptView->tClouds.tHistoryEnvironment, ptEnvironment, sizeof(*ptEnvironment)) == 0 &&
+        memcmp(&ptView->tClouds.tHistoryProjection, &ptView->tViewData.tCameraProjection[0], sizeof(plMat4)) == 0 &&
+        pl_length_vec3(pl_sub_vec3(tCamera, ptView->tClouds.tHistoryCamera)) * ptScene->tSceneData.fAtmosphereConversion < 0.5f &&
+        pl_dot_vec3(tForward, ptView->tClouds.tHistoryForward) > 0.9f;
 
     const float fHistoryWeight = bHistory ? pl_clampf(0.0f, ptEnvironment->fCloudTemporalBlend, 0.95f) : 0.0f;
     PL_RENDERER_STAT("renderer / cloud temporal resolves", bTemporal ? 1 : 0);
     PL_RENDERER_STAT("renderer / cloud history accepted views", bHistory ? 1 : 0);
     PL_RENDERER_STAT("renderer / cloud history rejected views", bTemporal && !bHistory ? 1 : 0);
-    const plTextureHandle tResolvedCloud = bTemporal ? ptView->atCloudHistory[uCurrent] : ptView->tCloudLowResTexture;
+    const plTextureHandle tResolvedCloud = bTemporal ? ptView->tClouds.atHistory[uCurrent] : ptView->tClouds.tLowResTexture;
     gptGfx->push_debug_group(ptCmd, "Half resolution clouds, temporal resolve and upsample", (plVec4){0.3f, 0.5f, 0.8f, 1});
     for(uint32_t uPass = 0; uPass < 3; uPass++)
     {
         if(uPass == 1 && !bTemporal)
             continue;
-        plTextureHandle tOutput = uPass == 0 ? ptView->tCloudLowResTexture : uPass == 1 ? ptView->atCloudHistory[uCurrent] : ptView->tRawOutputTexture;
+        plTextureHandle tOutput = uPass == 0 ? ptView->tClouds.tLowResTexture : uPass == 1 ? ptView->tClouds.atHistory[uCurrent] : ptView->tRawOutputTexture;
         plComputeShaderHandle tShader = uPass == 0 ? ptScene->tCloudLowResShader : uPass == 1 ? ptScene->tCloudTemporalShader : ptScene->tCloudCompositeShader;
         const plBindGroupDesc tDesc = {
             .tLayout = gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, uPass == 0 ? "cloud_lowres" : uPass == 1 ? "cloud_temporal" : "aerial_luts"),
@@ -5835,14 +5835,14 @@ pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
             }
         };
         if(uPass == 0)
-            tBindings.atTextureBindings[2] = (plBindGroupUpdateTextureData){.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .tTexture = ptView->atCloudDistance[uCurrent]};
+            tBindings.atTextureBindings[2] = (plBindGroupUpdateTextureData){.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .tTexture = ptView->tClouds.atDistance[uCurrent]};
 
         else if(uPass == 1)
         {
-            tBindings.atTextureBindings[1] = (plBindGroupUpdateTextureData){.uSlot = 1, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tCloudLowResTexture};
-            tBindings.atTextureBindings[2] = (plBindGroupUpdateTextureData){.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->atCloudDistance[uCurrent]};
-            tBindings.atTextureBindings[3] = (plBindGroupUpdateTextureData){.uSlot = 3, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->atCloudHistory[uPrevious]};
-            tBindings.atTextureBindings[4] = (plBindGroupUpdateTextureData){.uSlot = 4, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->atCloudDistance[uPrevious]};
+            tBindings.atTextureBindings[1] = (plBindGroupUpdateTextureData){.uSlot = 1, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tClouds.tLowResTexture};
+            tBindings.atTextureBindings[2] = (plBindGroupUpdateTextureData){.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tClouds.atDistance[uCurrent]};
+            tBindings.atTextureBindings[3] = (plBindGroupUpdateTextureData){.uSlot = 3, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tClouds.atHistory[uPrevious]};
+            tBindings.atTextureBindings[4] = (plBindGroupUpdateTextureData){.uSlot = 4, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tClouds.atDistance[uPrevious]};
         }
         else
             tBindings.atTextureBindings[2] = (plBindGroupUpdateTextureData){.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = tResolvedCloud};
@@ -5856,7 +5856,7 @@ pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
             }
         };
         if(uPass == 0)
-            tResources.atTextures[3] = (plPassTextureResource){.tHandle = ptView->atCloudDistance[uCurrent], .eStages = PL_PIPELINE_STAGE_COMPUTE, .eAccess = PL_PASS_RESOURCE_ACCESS_WRITE, .eUsage = PL_TEXTURE_USAGE_STORAGE};
+            tResources.atTextures[3] = (plPassTextureResource){.tHandle = ptView->tClouds.atDistance[uCurrent], .eStages = PL_PIPELINE_STAGE_COMPUTE, .eAccess = PL_PASS_RESOURCE_ACCESS_WRITE, .eUsage = PL_TEXTURE_USAGE_STORAGE};
         else if(uPass == 1)
         {
             // All passes use the graphics queue. Barriers also order history reads
@@ -5868,7 +5868,7 @@ pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
         {
             // Transition the source-depth metadata for the later water lookup,
             // including when temporal resolve is disabled.
-            tResources.atTextures[3] = (plPassTextureResource){.tHandle = ptView->atCloudDistance[uCurrent], .eStages = PL_PIPELINE_STAGE_FRAGMENT, .eAccess = PL_PASS_RESOURCE_ACCESS_READ, .eUsage = PL_TEXTURE_USAGE_SAMPLED};
+            tResources.atTextures[3] = (plPassTextureResource){.tHandle = ptView->tClouds.atDistance[uCurrent], .eStages = PL_PIPELINE_STAGE_FRAGMENT, .eAccess = PL_PASS_RESOURCE_ACCESS_READ, .eUsage = PL_TEXTURE_USAGE_SAMPLED};
         }
         gptGfx->consumer_barrier(ptCmd, PL_PIPELINE_STAGE_ALL, PL_PIPELINE_STAGE_COMPUTE, PL_BARRIER_SCOPE_ALL);
         gptGfx->begin_compute_pass(ptCmd, &tResources);
@@ -5876,8 +5876,8 @@ pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
         if(uPass == 1)
         {
             *(plCloudTemporalData*)tDynamic.pcData = (plCloudTemporalData){
-                .tPreviousViewProjection = ptView->tCloudHistoryViewProjection,
-                .tPreviousCamera = {.xyz = ptView->tCloudHistoryCamera},
+                .tPreviousViewProjection = ptView->tClouds.tHistoryViewProjection,
+                .tPreviousCamera = {.xyz = ptView->tClouds.tHistoryCamera},
                 .tParams = {fHistoryWeight, fDelta, 0, 0}
             };
         }
@@ -5902,19 +5902,19 @@ pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
         gptGfx->end_compute_pass(ptCmd);
         gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, tGroup);
     }
-    ptView->uCloudHistoryIndex = uPrevious;
-    ptView->bCloudHistoryValid = bTemporal;
-    ptView->ulCloudHistoryFrame = gptIO->ulFrameCount;
-    ptView->fCloudHistoryTime = ptScene->tSceneData.g_time;
-    ptView->tCloudHistorySize = ptView->tTargetSize;
-    ptView->tCloudHistoryViewProjection = ptView->tViewData.tCameraViewProjection[0];
-    ptView->tCloudHistoryProjection = ptView->tViewData.tCameraProjection[0];
-    ptView->tCloudHistoryCamera = tCamera;
-    ptView->tCloudHistoryForward = tForward;
+    ptView->tClouds.uHistoryIndex = uPrevious;
+    ptView->tClouds.bHistoryValid = bTemporal;
+    ptView->tClouds.ulHistoryFrame = gptIO->ulFrameCount;
+    ptView->tClouds.fHistoryTime = ptScene->tSceneData.g_time;
+    ptView->tClouds.tHistorySize = ptView->tTargetSize;
+    ptView->tClouds.tHistoryViewProjection = ptView->tViewData.tCameraViewProjection[0];
+    ptView->tClouds.tHistoryProjection = ptView->tViewData.tCameraProjection[0];
+    ptView->tClouds.tHistoryCamera = tCamera;
+    ptView->tClouds.tHistoryForward = tForward;
     
     // Copy padding too: the next frame's byte comparison must not depend on
     // whether a C struct assignment happened to preserve those bytes.
-    memcpy(&ptView->tCloudHistoryEnvironment, ptEnvironment, sizeof(*ptEnvironment));
+    memcpy(&ptView->tClouds.tHistoryEnvironment, ptEnvironment, sizeof(*ptEnvironment));
     gptGfx->pop_debug_group(ptCmd);
 }
 

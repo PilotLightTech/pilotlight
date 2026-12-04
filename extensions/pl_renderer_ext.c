@@ -2410,9 +2410,9 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
     {
         pl__cloud_ensure_low_resolution(ptView);
         const bool bTemporal = ptCloudEnvironment->fCloudTemporalBlend > 0.0f && fabsf(ptCamera->tProjMat.d[15]) < 0.5f;
-        const plTextureHandle tTransport = bTemporal ? ptView->atCloudHistory[ptView->uCloudHistoryIndex] : ptView->tCloudLowResTexture;
+        const plTextureHandle tTransport = bTemporal ? ptView->tClouds.atHistory[ptView->tClouds.uHistoryIndex] : ptView->tClouds.tLowResTexture;
         ptView->tViewData.tCloudTransportCache.x = (float)pl__renderer_get_bindless_texture_index(ptScene, tTransport);
-        ptView->tViewData.tCloudTransportCache.y = (float)pl__renderer_get_bindless_texture_index(ptScene, ptView->atCloudDistance[ptView->uCloudHistoryIndex]);
+        ptView->tViewData.tCloudTransportCache.y = (float)pl__renderer_get_bindless_texture_index(ptScene, ptView->tClouds.atDistance[ptView->tClouds.uHistoryIndex]);
     }
     memcpy(ptViewBuffer->tMemoryAllocation.pHostMapped, &ptView->tViewData, sizeof(plGpuViewData));
 

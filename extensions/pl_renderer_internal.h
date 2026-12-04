@@ -457,6 +457,27 @@ typedef struct _plViewBloom
     uint32_t         uChainLength; // active levels, limited by settings and view size
 } plViewBloom;
 
+// Owned by one view. These half-resolution targets and their history are separate
+// from the scene-owned cloud shadow volume and probe capture resources.
+typedef struct _plViewClouds
+{
+    plTextureHandle tLowResTexture;
+    plTextureHandle atHistory[2];  // resolved radiance and transmittance
+    plTextureHandle atDistance[2]; // representative cloud distance and source depth
+
+    // The next write slot and the metadata used to validate the previous result.
+    uint32_t            uHistoryIndex;
+    bool                bHistoryValid;
+    uint64_t            ulHistoryFrame;
+    float               fHistoryTime;
+    plVec2              tHistorySize; // active viewport size, not texture capacity
+    plMat4              tHistoryViewProjection;
+    plMat4              tHistoryProjection;
+    plVec3              tHistoryCamera;
+    plVec3              tHistoryForward;
+    plRenderEnvironment tHistoryEnvironment;
+} plViewClouds;
+
 typedef struct _plView
 {
     plScene* ptParentScene; // borrowed; must outlive this view
@@ -548,20 +569,8 @@ typedef struct _plView
     plBindGroupHandle atSkyAerialLutBG2[PL_MAX_FRAMES_IN_FLIGHT];
     plBindGroupHandle atSkyAerialBG2[PL_MAX_FRAMES_IN_FLIGHT];
 
-    // cloud rendering stuff
-    plTextureHandle     tCloudLowResTexture;
-    plTextureHandle     atCloudHistory[2];
-    plTextureHandle     atCloudDistance[2];
-    uint32_t            uCloudHistoryIndex;
-    bool                bCloudHistoryValid;
-    uint64_t            ulCloudHistoryFrame;
-    float               fCloudHistoryTime;
-    plVec2              tCloudHistorySize;
-    plMat4              tCloudHistoryViewProjection;
-    plMat4              tCloudHistoryProjection;
-    plVec3              tCloudHistoryCamera;
-    plVec3              tCloudHistoryForward;
-    plRenderEnvironment tCloudHistoryEnvironment;
+    // cloud resources & temporal history
+    plViewClouds tClouds;
 
 } plView;
 
