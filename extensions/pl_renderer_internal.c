@@ -5416,7 +5416,7 @@ pl__render_view_bloom_pass(plView* ptView)
     plScene*       ptScene   = ptView->ptParentScene;
     plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
 
-    const uint32_t uChainLength = ptView->uBloomChainLength;
+    const uint32_t uChainLength = ptView->tBloom.uChainLength;
 
     for(uint32_t i = 0; i < uChainLength - 1; i++)
     {
@@ -5434,12 +5434,12 @@ pl__render_view_bloom_pass(plView* ptView)
         const plBindGroupUpdateData tTonemapBGData = {
             .atTextureBindings = {
                 { // target
-                    .tTexture      = ptView->sbtBloomDownChain[iTargetMip],
+                    .tTexture      = ptView->tBloom.sbtDownChain[iTargetMip],
                     .uSlot         = 0,
                     .eType         = PL_TEXTURE_BINDING_TYPE_STORAGE
                 },
                 { // source
-                    .tTexture      = i == 0 ? ptView->tFinalTexture : ptView->sbtBloomDownChain[iSourceMip],
+                    .tTexture      = i == 0 ? ptView->tFinalTexture : ptView->tBloom.sbtDownChain[iSourceMip],
                     .uSlot         = 1,
                     .eType         = PL_TEXTURE_BINDING_TYPE_SAMPLED
                 }
@@ -5530,17 +5530,17 @@ pl__render_view_bloom_pass(plView* ptView)
         const plBindGroupUpdateData tTonemapBGData = {
             .atTextureBindings = {
                 { // target
-                    .tTexture      = ptView->sbtBloomUpChain[iTargetMip],
+                    .tTexture      = ptView->tBloom.sbtUpChain[iTargetMip],
                     .uSlot         = 0,
                     .eType         = PL_TEXTURE_BINDING_TYPE_STORAGE
                 },
                 { // target previous mip
-                    .tTexture      = ptView->sbtBloomUpChain[iSourceMip],
+                    .tTexture      = ptView->tBloom.sbtUpChain[iSourceMip],
                     .uSlot         = 1,
                     .eType         = PL_TEXTURE_BINDING_TYPE_SAMPLED
                 },
                 { // source
-                    .tTexture      = ptView->sbtBloomDownChain[iSourceMip],
+                    .tTexture      = ptView->tBloom.sbtDownChain[iSourceMip],
                     .uSlot         = 2,
                     .eType         = PL_TEXTURE_BINDING_TYPE_SAMPLED
                 }
@@ -5625,7 +5625,7 @@ pl__render_view_bloom_pass(plView* ptView)
                     .eType         = PL_TEXTURE_BINDING_TYPE_STORAGE
                 },
                 { // target previous mip
-                    .tTexture      = ptView->sbtBloomUpChain[0],
+                    .tTexture      = ptView->tBloom.sbtUpChain[0],
                     .uSlot         = 1,
                     .eType         = PL_TEXTURE_BINDING_TYPE_SAMPLED
                 }

@@ -139,6 +139,8 @@ pl__ensure_asset_capacity(plAssetRegisteredType* ptType, uint32_t uIndex)
         PL_ASSERT(ptType->pAssets);
     }
 
+    // The page-aligned base and sizeof(type) stride preserve the type's alignment.
+    // Keep its tail padding; tightly packing fields would misalign later slots.
     const size_t szRequired = (size_t)(uIndex + 1) * ptType->tDesc.szSize;
 
     if(szRequired > ptType->szCommitted)

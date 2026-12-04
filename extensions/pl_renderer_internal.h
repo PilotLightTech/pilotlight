@@ -448,6 +448,15 @@ typedef struct _plViewAO
     plTextureHandle tResult;         // retained for lighting bindings even with AO disabled
 } plViewAO;
 
+// Owned by one view. Chains grow during preparation and are retired on resize
+// or when disabled; their CPU array storage is retained until view destruction.
+typedef struct _plViewBloom
+{
+    plTextureHandle* sbtDownChain;
+    plTextureHandle* sbtUpChain;
+    uint32_t         uChainLength; // active levels, limited by settings and view size
+} plViewBloom;
+
 typedef struct _plView
 {
     plScene* ptParentScene; // borrowed; must outlive this view
@@ -485,9 +494,7 @@ typedef struct _plView
     plTextureHandle  tUVMaskTexture0;              // outlining (jump flood ping-pong)
     plTextureHandle  tUVMaskTexture1;              // outlining (jump flood ping-pong)
     plTextureHandle  tSSGITexture;                 // diffuse screen-space GI
-    plTextureHandle* sbtBloomDownChain;            // bloom textures
-    plTextureHandle* sbtBloomUpChain;              // bloom textures
-    uint32_t         uBloomChainLength;            // chain length used by this view (<= settings, limited by view size)
+    plViewBloom      tBloom;
     plViewAO         tAO;
 
     // GPU buffers

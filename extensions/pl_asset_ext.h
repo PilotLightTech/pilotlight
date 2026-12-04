@@ -154,7 +154,7 @@ typedef struct _plAssetDesc
 typedef struct _plAssetTypeDesc
 {
     const char*     pcName;
-    size_t          szSize;
+    size_t          szSize; // sizeof the data type, including tail padding; also the storage stride
     const char*     pcFileExtension;
     plAssetEncoding eDefaultEncoding;
 

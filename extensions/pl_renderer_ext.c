@@ -779,13 +779,13 @@ pl_renderer_destroy_view(plView* ptView)
     gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->atOutlineBG[0]);
     gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->atOutlineBG[1]);
 
-    for(uint32_t i = 0; i < pl_sb_size(ptView->sbtBloomDownChain); i++)
+    for(uint32_t i = 0; i < pl_sb_size(ptView->tBloom.sbtDownChain); i++)
     {
-        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->sbtBloomDownChain[i]);
-        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->sbtBloomUpChain[i]);
+        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tBloom.sbtDownChain[i]);
+        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tBloom.sbtUpChain[i]);
     }
-    pl_sb_free(ptView->sbtBloomDownChain);
-    pl_sb_free(ptView->sbtBloomUpChain);
+    pl_sb_free(ptView->tBloom.sbtDownChain);
+    pl_sb_free(ptView->tBloom.sbtUpChain);
     pl_sb_free(ptView->sbtDLightShadowData);
     
 
@@ -1343,14 +1343,14 @@ pl_renderer_resize_view(plView* ptView, plVec2 tDimensions)
     ptView->tTargetSize = tDimensions;
     ptView->tViewData.tViewportSize.xy = ptView->tTargetSize;
 
-    for(uint32_t i = 0; i < pl_sb_size(ptView->sbtBloomDownChain); i++)
+    for(uint32_t i = 0; i < pl_sb_size(ptView->tBloom.sbtDownChain); i++)
     {
-        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->sbtBloomDownChain[i]);
-        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->sbtBloomUpChain[i]);
+        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tBloom.sbtDownChain[i]);
+        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tBloom.sbtUpChain[i]);
     }
-    pl_sb_reset(ptView->sbtBloomDownChain);
-    pl_sb_reset(ptView->sbtBloomUpChain);
-    ptView->uBloomChainLength = 0;
+    pl_sb_reset(ptView->tBloom.sbtDownChain);
+    pl_sb_reset(ptView->tBloom.sbtUpChain);
+    ptView->tBloom.uChainLength = 0;
     
 
     if(tDimensions.x > ptTexture->tDesc.tDimensions.x || tDimensions.y > ptTexture->tDesc.tDimensions.y)
@@ -2504,7 +2504,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
     // check if bloom mip chain textures are needed
     //-----------------------------------------------------------------------------
 
-    uint32_t uBloomTextureCount = pl_sb_size(ptView->sbtBloomDownChain);
+    uint32_t uBloomTextureCount = pl_sb_size(ptView->tBloom.sbtDownChain);
 
     if(ptSettings->tBloom.tFlags & PL_RENDERER_BLOOM_FLAGS_ACTIVE && uBloomTextureCount < ptSettings->tBloom.uChainLength)
     {
@@ -2538,14 +2538,14 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
             gptStarter->create_texture(&tBloomTextureDesc, NULL, 0, &tBloomUpTexture);
             gptStarter->create_texture(&tBloomTextureDesc, NULL, 0, &tBloomDownTexture);
 
-            pl_sb_push(ptView->sbtBloomDownChain, tBloomDownTexture);
-            pl_sb_push(ptView->sbtBloomUpChain, tBloomUpTexture);
+            pl_sb_push(ptView->tBloom.sbtDownChain, tBloomDownTexture);
+            pl_sb_push(ptView->tBloom.sbtUpChain, tBloomUpTexture);
 
             tBloomTextureDesc.tDimensions.x *= 0.5f;
             tBloomTextureDesc.tDimensions.y *= 0.5f;
         }
     }
-    ptView->uBloomChainLength = pl_min(ptSettings->tBloom.uChainLength, pl_sb_size(ptView->sbtBloomDownChain));
+    ptView->tBloom.uChainLength = pl_min(ptSettings->tBloom.uChainLength, pl_sb_size(ptView->tBloom.sbtDownChain));
 
     plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
     if(ptEnvironment->eMode & PL_RENDERER_SKY_MODE_REALISTIC)
@@ -3383,18 +3383,18 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~post processing work~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     // need at least 2 levels: the apply pass reads the result of the upsample chain
-    if(ptSettings->tBloom.tFlags & PL_RENDERER_BLOOM_FLAGS_ACTIVE && ptView->uBloomChainLength >= 2)
+    if(ptSettings->tBloom.tFlags & PL_RENDERER_BLOOM_FLAGS_ACTIVE && ptView->tBloom.uChainLength >= 2)
         pl__render_view_bloom_pass(ptView);
     else if(!(ptSettings->tBloom.tFlags & PL_RENDERER_BLOOM_FLAGS_ACTIVE))
     {
-        for(uint32_t i = 0; i < pl_sb_size(ptView->sbtBloomDownChain); i++)
+        for(uint32_t i = 0; i < pl_sb_size(ptView->tBloom.sbtDownChain); i++)
         {
-            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->sbtBloomDownChain[i]);
-            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->sbtBloomUpChain[i]);
+            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tBloom.sbtDownChain[i]);
+            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tBloom.sbtUpChain[i]);
         }
-        pl_sb_reset(ptView->sbtBloomDownChain);
-        pl_sb_reset(ptView->sbtBloomUpChain);
-        ptView->uBloomChainLength = 0;
+        pl_sb_reset(ptView->tBloom.sbtDownChain);
+        pl_sb_reset(ptView->tBloom.sbtUpChain);
+        ptView->tBloom.uChainLength = 0;
     }
 
     // TODO: move before outline
