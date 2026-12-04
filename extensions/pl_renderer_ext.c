@@ -15,7 +15,8 @@ Index of this file:
 // [SECTION] view preparation
 // [SECTION] view rendering
 // [SECTION] terrain inspection
-// [SECTION] frame begin & tools UI
+// [SECTION] renderer tools UI
+// [SECTION] frame begin
 // [SECTION] drawlist queues & view output
 // [SECTION] asset serialization
 // [SECTION] asset invalidation & object updates
@@ -3471,7 +3472,265 @@ pl_renderer_get_terrain_chunk_file(const plScene* ptScene, uint32_t uIndex)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] frame begin & tools UI
+// [SECTION] renderer tools UI
+//-----------------------------------------------------------------------------
+
+static void
+pl__renderer_draw_tools(void)
+{
+    // Called before frame uploads so tool edits and shader reloads affect this frame.
+    for(uint32_t uSceneIndex = 0; uSceneIndex < pl_sb_size(gptData->sbptScenes); uSceneIndex++)
+    {
+        plScene* ptScene = gptData->sbptScenes[uSceneIndex];
+
+        if(ptScene->bToolShowDrawables)
+        {
+            if(gptUI->begin_window("Drawables", &ptScene->bToolShowDrawables, 0))
+            {
+                const plVec2 tWindowSize = gptUI->get_window_size();
+                const plVec2 tWindowPos = gptUI->get_window_pos();
+                const plVec2 tCursorPos = gptUI->get_cursor_pos();
+                gptUI->layout_dynamic(tWindowSize.y - (tCursorPos.y - tWindowPos.y) - 15.0f, 2);
+                static uint32_t uSelectedDrawable = UINT32_MAX;
+                if(gptUI->begin_child("Drawables", 0, 0))
+                {
+                    plUiClipper tClipper = {(uint32_t)pl_sb_size(ptScene->sbuActiveDrawables)};
+                    while(gptUI->step_clipper(&tClipper))
+                    {
+                        for(uint32_t i = tClipper.uDisplayStart; i < tClipper.uDisplayEnd; i++)
+                        {
+                            plDrawableResources* ptDrawableResource = &ptScene->sbtDrawableResources[ptScene->sbuActiveDrawables[i]];
+                            plTagComponent* ptTag = gptEcs->get_component(ptScene->ptComponentLibrary, gptEcs->get_ecs_type_key_tag(), ptDrawableResource->tEntity);
+                            char acBuffer[64] = {0};
+                            if(ptTag)
+                            {
+                                pl_snprintf(acBuffer, 64, "Drawable: %d %s", ptScene->sbuActiveDrawables[i], ptTag->pcName);
+                            }
+                            else
+                            {
+                                pl_snprintf(acBuffer, 64, "Drawable: %d", ptScene->sbuActiveDrawables[i]);
+                            }
+                            bool bValue = ptScene->sbuActiveDrawables[i] == uSelectedDrawable;
+                            if(gptUI->selectable(acBuffer, &bValue, 0))
+                            {
+                                if(bValue)
+                                    uSelectedDrawable = ptScene->sbuActiveDrawables[i];
+                                else
+                                    uSelectedDrawable = UINT32_MAX;
+                            }
+                        }
+
+                    }
+                    gptUI->end_child();
+                }
+                if(gptUI->begin_child("Drawables Info", 0, 0))
+                {
+                    if(uSelectedDrawable != UINT32_MAX)
+                    {
+                        plDrawable* ptDrawable = &ptScene->sbtDrawables[uSelectedDrawable];
+                        plDrawableResources* ptDrawableResource = &ptScene->sbtDrawableResources[uSelectedDrawable];
+                        plTagComponent* ptTag = gptEcs->get_component(ptScene->ptComponentLibrary, gptEcs->get_ecs_type_key_tag(), ptDrawableResource->tEntity);
+
+                        gptUI->separator_text("Object");
+                        if(ptTag && ptTag->pcName)
+                            gptUI->labeled_text("Name", "%s", ptTag->pcName);
+
+                        gptUI->separator_text("Drawable");
+                        gptUI->labeled_text("uDataOffset", "%u", ptDrawable->uDataOffset);
+                        gptUI->labeled_text("uVertexOffset", "%u", ptDrawable->uVertexOffset);
+                        gptUI->labeled_text("uMaterialIndex", "%u", ptDrawable->uMaterialIndex);
+                        gptUI->labeled_text("uIndexOffset", "%u", ptDrawable->uIndexOffset);
+                        gptUI->labeled_text("uTriangleCount", "%u", ptDrawable->uTriangleCount);
+                        gptUI->labeled_text("uInstanceCount", "%u", ptDrawable->uInstanceCount);
+                        gptUI->labeled_text("uTransformIndex", "%u", ptDrawable->uTransformIndex);
+                        gptUI->labeled_text("uInstanceIndex", "%u", ptDrawable->uInstanceIndex);
+
+                        gptUI->separator_text("Drawable Resources");
+                        gptUI->labeled_text("uSubmeshIndex", "%u", ptDrawableResource->uSubmeshIndex);
+                        gptUI->labeled_text("uSubmeshCount", "%u", ptDrawableResource->uSubmeshCount);
+                        gptUI->labeled_text("uSkinIndex", "%u", ptDrawableResource->uSkinIndex);
+                        gptUI->labeled_text("tEntity", "%u, %u", ptDrawableResource->tEntity.uIndex, ptDrawableResource->tEntity.uGeneration);
+                        gptUI->labeled_text("Entity Count", "%u", pl_sb_size(ptDrawableResource->sbtEntities));
+                    }
+                    gptUI->end_child();
+                }
+                gptUI->end_window();
+            }
+        }
+
+    }
+
+    static const char* apcShaderDebugModeText[] = {
+        "None",
+        "Base Color",
+        "Metallic",
+        "Roughness",
+        "Alpha",
+        "Emissive",
+        "Occlusion",
+        "Shading Normal",
+        "Texture Normal",
+        "Geometry Normal",
+        "Geometry Tangent",
+        "Geometry Bitangent",
+        "UV 0",
+        "Clearcoat",
+        "Clearcoat Roughness",
+        "Clearcoat Normal",
+        "Sheen Color",
+        "Sheen Roughness",
+        "Iridescence Factor",
+        "Iridescence Thickness",
+        "Anisotropy Strength",
+        "Anisotropy Direction",
+        "Transmission Strength",
+        "Volume Thickness",
+        "Diffuse Transmission Strength",
+        "Diffuse Transmission Color",
+        "Probe Selection",
+        "Probe Visibility",
+    };
+
+    if(gptUI->begin_window("Renderer", &gptData->bShowTools, 0))
+    {
+        const float pfRatios[] = {1.0f};
+        gptUI->layout_row(PL_UI_LAYOUT_ROW_TYPE_DYNAMIC, 0.0f, 1, pfRatios);
+
+        gptUI->separator_text("Main Window");
+        const plSwapchainInfo tSwapInfo = gptGfx->get_swapchain_info(gptStarter->get_swapchain());
+        bool bVSync = tSwapInfo.bVSync;
+        bool bMSAA = tSwapInfo.eSampleCount > 1;
+        if(gptUI->checkbox("VSync", &bVSync))
+        {
+            if(bVSync) gptStarter->activate_vsync();
+            else       gptStarter->deactivate_vsync();
+        }
+        if(gptGfx->get_device_info(gptData->ptDevice)->eMaxSampleCount > 1)
+        {
+            if(gptUI->checkbox("Main-window MSAA", &bMSAA))
+            {
+                if(bMSAA) gptStarter->activate_msaa();
+                else      gptStarter->deactivate_msaa();
+            }
+        }
+        else
+            gptUI->text("Main-window MSAA unavailable on this device.");
+        gptUI->labeled_text("Active samples", "%u", (uint32_t)tSwapInfo.eSampleCount);
+        gptUI->text("MSAA applies to the main window, not offscreen scene rendering.");
+        gptUI->separator_text("Scenes");
+
+        for(uint32_t uSceneIndex = 0; uSceneIndex < pl_sb_size(gptData->sbptScenes); uSceneIndex++)
+        {
+            plScene* ptScene = gptData->sbptScenes[uSceneIndex];
+            bool bReloadShaders = false;
+            if(gptUI->tree_node_f("Scene: %u", PL_UI_TREE_NODE_FLAGS_DEFAULT_OPEN, uSceneIndex))
+            {
+                if(!(ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_ACTIVE))
+                    continue;
+
+                gptUI->checkbox("Show Probes", &ptScene->bShowProbes);
+                gptUI->checkbox("Show Probe Ranges", &ptScene->bShowProbeRange);
+                if(ptScene->bShowProbes)
+                {
+                    gptUI->checkbox("Show Probe Lighting", &ptScene->bShowProbeLighting);
+                    gptUI->slider_float("Probe Display Radius", &ptScene->fProbeDisplayRadius, 0.05f, 1.0f, 0);
+                    gptUI->text("%s", ptScene->bShowProbeLighting ? "Diffuse spheres show SH lighting; amber samples are pending." : "Diffuse samples shown as position markers.");
+                }
+                gptUI->checkbox("Dynamic BVH", &ptScene->bDynamicBVH);
+                gptUI->checkbox("Wireframe", &ptScene->bWireframe);
+
+
+                gptUI->layout_static(0.0f, 200.0f, 1);
+
+                if(gptUI->button("Reload Shaders"))
+                    bReloadShaders = true;
+
+                gptUI->layout_dynamic(0.0f, 1);
+
+                bool abShaderDebugMode[PL_ARRAYSIZE(apcShaderDebugModeText)] = {0};
+                abShaderDebugMode[ptScene->tShaderDebugMode] = true;
+                if(gptUI->begin_combo("Shader Debug Mode", apcShaderDebugModeText[ptScene->tShaderDebugMode], PL_UI_COMBO_FLAGS_HEIGHT_REGULAR))
+                {
+                    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+                    for(uint32_t i = 0; i < PL_ARRAYSIZE(apcShaderDebugModeText); i++)
+                    {
+                        if(gptUI->selectable(apcShaderDebugModeText[i], &abShaderDebugMode[i], 0))
+                        {
+                            if(i == 0)
+                                ptSettings->tTonemap.tMode = PL_TONEMAP_MODE_SIMPLE;
+                            else
+                                ptSettings->tTonemap.tMode = PL_TONEMAP_MODE_NONE;
+                            ptScene->tShaderDebugMode = i;
+                            gptUI->close_current_popup();
+                            bReloadShaders = true;
+
+                        }
+                    }
+                    gptUI->end_combo();
+                }
+
+                gptUI->separator_text("Probe Selection Table");
+                if(ptScene->tShaderDebugMode == PL_SHADER_DEBUG_PROBE_VISIBILITY)
+                    gptUI->text("First visibility volume: red = blocked, green = visible, blue = unavailable.");
+                const plProbeSelectionTable* ptTable = &ptScene->tProbeSelections;
+                gptUI->labeled_text("Local entries (latest frame)", "%u / %u", ptTable->uCount >= 3 ? ptTable->uCount - 3 : 0, PL_MAX_PROBE_SELECTION_INDEX - 2);
+                gptUI->labeled_text("Peak local entries (scene lifetime)", "%u", ptTable->uPeakEntries);
+                gptUI->labeled_text("Overflow requests (latest frame)", "%u", ptTable->uOverflowRequests);
+                gptUI->labeled_text("Invalid requests (latest frame)", "%u", ptTable->uInvalidRequests);
+                if(ptTable->uOverflowRequests || ptTable->uInvalidRequests)
+                    gptUI->labeled_text("WARNING", "Some selections fell back; inspect magenta in Probe Selection mode.");
+                if(ptScene->tShaderDebugMode == PL_SHADER_DEBUG_PROBE_SELECTION)
+                {
+                    gptUI->labeled_text("Colors", "Nearest local probe; gray = sky; black = no probes");
+                    gptUI->labeled_text("Magenta", "Capacity overflow or invalid selection");
+                }
+
+                gptUI->separator_text("Tools");
+                gptUI->checkbox("Drawables", &ptScene->bToolShowDrawables);
+
+
+
+                gptUI->separator_text("Views");
+
+                for(uint32_t uViewIndex = 0; uViewIndex < pl_sb_size(ptScene->sbptViews); uViewIndex++)
+                {
+                    plView* ptView = ptScene->sbptViews[uViewIndex];
+                    if(gptUI->tree_node_f("View: %u", PL_UI_TREE_NODE_FLAGS_DEFAULT_OPEN, uViewIndex))
+                    {
+                        gptUI->checkbox("Show Origin", &ptView->bShowOrigin);
+                        gptUI->checkbox("Show Grid", &ptView->bShowGrid);
+                        gptUI->checkbox("Show Lights", &ptView->bDrawLightsDebug);
+                        gptUI->checkbox("Show Bounding Boxes", &ptView->bDrawBoundingBoxesDebug);
+                        gptUI->checkbox("Show Names", &ptView->bDrawObjectNames);
+                        gptUI->checkbox("Show BVH", &ptView->bDrawBvhDebug);
+                        gptUI->checkbox("Selected Bounding Box", &ptView->bShowSelectedBoundingBox);
+                        gptUI->checkbox("Frustum Culling", &ptView->bFrustumCulling);
+                        if(gptUI->checkbox("Freeze Culling", &ptView->bFrozenCamera))
+                        {
+                            if(ptView->bFrozenCamera)
+                                ptView->bFreezeCameraNextFrame = true;
+                        }
+                        gptUI->slider_uint("Outline Width", &ptView->uOutlineWidth, 2, 50, 0);
+                        gptUI->tree_pop();
+                    }
+                }
+
+                if(bReloadShaders)
+                {
+                    pl_renderer_editor_reload_scene_shaders(ptScene);
+                }
+                gptUI->tree_pop();
+            }
+        }
+
+
+
+        gptUI->end_window();
+    }
+}
+
+//-----------------------------------------------------------------------------
+// [SECTION] frame begin
 //-----------------------------------------------------------------------------
 
 bool
@@ -3499,259 +3758,7 @@ pl_renderer_begin_frame(void)
     gptData->tCurrentDynamicDataBlock = gptGfx->allocate_dynamic_data_block(gptData->ptDevice);
 
     if(gptData->bShowTools)
-    {
-
-        for(uint32_t uSceneIndex = 0; uSceneIndex < pl_sb_size(gptData->sbptScenes); uSceneIndex++)
-        {
-            plScene* ptScene = gptData->sbptScenes[uSceneIndex];
-
-            if(ptScene->bToolShowDrawables)
-            {
-                if(gptUI->begin_window("Drawables", &ptScene->bToolShowDrawables, 0))
-                {
-                    const plVec2 tWindowSize = gptUI->get_window_size();
-                    const plVec2 tWindowPos = gptUI->get_window_pos();
-                    const plVec2 tCursorPos = gptUI->get_cursor_pos();
-                    gptUI->layout_dynamic(tWindowSize.y - (tCursorPos.y - tWindowPos.y) - 15.0f, 2);
-                    static uint32_t uSelectedDrawable = UINT32_MAX;
-                    if(gptUI->begin_child("Drawables", 0, 0))
-                    {
-                        plUiClipper tClipper = {(uint32_t)pl_sb_size(ptScene->sbuActiveDrawables)};
-                        while(gptUI->step_clipper(&tClipper))
-                        {
-                            for(uint32_t i = tClipper.uDisplayStart; i < tClipper.uDisplayEnd; i++)
-                            {
-                                plDrawableResources* ptDrawableResource = &ptScene->sbtDrawableResources[ptScene->sbuActiveDrawables[i]];
-                                plTagComponent* ptTag = gptEcs->get_component(ptScene->ptComponentLibrary, gptEcs->get_ecs_type_key_tag(), ptDrawableResource->tEntity);
-                                char acBuffer[64] = {0};
-                                if(ptTag)
-                                {
-                                    pl_snprintf(acBuffer, 64, "Drawable: %d %s", ptScene->sbuActiveDrawables[i], ptTag->pcName);
-                                }
-                                else
-                                {
-                                    pl_snprintf(acBuffer, 64, "Drawable: %d", ptScene->sbuActiveDrawables[i]);
-                                }
-                                bool bValue = ptScene->sbuActiveDrawables[i] == uSelectedDrawable;
-                                if(gptUI->selectable(acBuffer, &bValue, 0))
-                                {
-                                    if(bValue)
-                                        uSelectedDrawable = ptScene->sbuActiveDrawables[i];
-                                    else
-                                        uSelectedDrawable = UINT32_MAX;
-                                }
-                            }
-   
-                        }
-                        gptUI->end_child();
-                    }
-                    if(gptUI->begin_child("Drawables Info", 0, 0))
-                    {
-                        if(uSelectedDrawable != UINT32_MAX)
-                        {
-                            plDrawable* ptDrawable = &ptScene->sbtDrawables[uSelectedDrawable];
-                            plDrawableResources* ptDrawableResource = &ptScene->sbtDrawableResources[uSelectedDrawable];
-                            plTagComponent* ptTag = gptEcs->get_component(ptScene->ptComponentLibrary, gptEcs->get_ecs_type_key_tag(), ptDrawableResource->tEntity);
-
-                            gptUI->separator_text("Object");
-                            if(ptTag && ptTag->pcName)
-                                gptUI->labeled_text("Name", "%s", ptTag->pcName);
-
-                            gptUI->separator_text("Drawable");
-                            gptUI->labeled_text("uDataOffset", "%u", ptDrawable->uDataOffset);
-                            gptUI->labeled_text("uVertexOffset", "%u", ptDrawable->uVertexOffset);
-                            gptUI->labeled_text("uMaterialIndex", "%u", ptDrawable->uMaterialIndex);
-                            gptUI->labeled_text("uIndexOffset", "%u", ptDrawable->uIndexOffset);
-                            gptUI->labeled_text("uTriangleCount", "%u", ptDrawable->uTriangleCount);
-                            gptUI->labeled_text("uInstanceCount", "%u", ptDrawable->uInstanceCount);
-                            gptUI->labeled_text("uTransformIndex", "%u", ptDrawable->uTransformIndex);
-                            gptUI->labeled_text("uInstanceIndex", "%u", ptDrawable->uInstanceIndex);
-
-                            gptUI->separator_text("Drawable Resources");
-                            gptUI->labeled_text("uSubmeshIndex", "%u", ptDrawableResource->uSubmeshIndex);
-                            gptUI->labeled_text("uSubmeshCount", "%u", ptDrawableResource->uSubmeshCount);
-                            gptUI->labeled_text("uSkinIndex", "%u", ptDrawableResource->uSkinIndex);
-                            gptUI->labeled_text("tEntity", "%u, %u", ptDrawableResource->tEntity.uIndex, ptDrawableResource->tEntity.uGeneration);
-                            gptUI->labeled_text("Entity Count", "%u", pl_sb_size(ptDrawableResource->sbtEntities));
-                        }
-                        gptUI->end_child();
-                    }
-                    gptUI->end_window();
-                }
-            }
-
-        }
-
-        static const char* apcShaderDebugModeText[] = {
-            "None",
-            "Base Color",
-            "Metallic",
-            "Roughness",
-            "Alpha",
-            "Emissive",
-            "Occlusion",
-            "Shading Normal",
-            "Texture Normal",
-            "Geometry Normal",
-            "Geometry Tangent",
-            "Geometry Bitangent",
-            "UV 0",
-            "Clearcoat",
-            "Clearcoat Roughness",
-            "Clearcoat Normal",
-            "Sheen Color",
-            "Sheen Roughness",
-            "Iridescence Factor",
-            "Iridescence Thickness",
-            "Anisotropy Strength",
-            "Anisotropy Direction",
-            "Transmission Strength",
-            "Volume Thickness",
-            "Diffuse Transmission Strength",
-            "Diffuse Transmission Color",
-            "Probe Selection",
-            "Probe Visibility",
-        };
-
-        if(gptUI->begin_window("Renderer", &gptData->bShowTools, 0))
-        {
-            const float pfRatios[] = {1.0f};
-            gptUI->layout_row(PL_UI_LAYOUT_ROW_TYPE_DYNAMIC, 0.0f, 1, pfRatios);
-            
-            gptUI->separator_text("Main Window");
-            const plSwapchainInfo tSwapInfo = gptGfx->get_swapchain_info(gptStarter->get_swapchain());
-            bool bVSync = tSwapInfo.bVSync;
-            bool bMSAA = tSwapInfo.eSampleCount > 1;
-            if(gptUI->checkbox("VSync", &bVSync))
-            {
-                if(bVSync) gptStarter->activate_vsync();
-                else       gptStarter->deactivate_vsync();
-            }
-            if(gptGfx->get_device_info(gptData->ptDevice)->eMaxSampleCount > 1)
-            {
-                if(gptUI->checkbox("Main-window MSAA", &bMSAA))
-                {
-                    if(bMSAA) gptStarter->activate_msaa();
-                    else      gptStarter->deactivate_msaa();
-                }
-            }
-            else
-                gptUI->text("Main-window MSAA unavailable on this device.");
-            gptUI->labeled_text("Active samples", "%u", (uint32_t)tSwapInfo.eSampleCount);
-            gptUI->text("MSAA applies to the main window, not offscreen scene rendering.");
-            gptUI->separator_text("Scenes");
-
-            for(uint32_t uSceneIndex = 0; uSceneIndex < pl_sb_size(gptData->sbptScenes); uSceneIndex++)
-            {
-                plScene* ptScene = gptData->sbptScenes[uSceneIndex];
-                bool bReloadShaders = false;
-                if(gptUI->tree_node_f("Scene: %u", PL_UI_TREE_NODE_FLAGS_DEFAULT_OPEN, uSceneIndex))
-                {
-                    if(!(ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_ACTIVE))
-                        continue;
-
-                    gptUI->checkbox("Show Probes", &ptScene->bShowProbes);
-                    gptUI->checkbox("Show Probe Ranges", &ptScene->bShowProbeRange);
-                    if(ptScene->bShowProbes)
-                    {
-                        gptUI->checkbox("Show Probe Lighting", &ptScene->bShowProbeLighting);
-                        gptUI->slider_float("Probe Display Radius", &ptScene->fProbeDisplayRadius, 0.05f, 1.0f, 0);
-                        gptUI->text("%s", ptScene->bShowProbeLighting ? "Diffuse spheres show SH lighting; amber samples are pending." : "Diffuse samples shown as position markers.");
-                    }
-                    gptUI->checkbox("Dynamic BVH", &ptScene->bDynamicBVH);
-                    gptUI->checkbox("Wireframe", &ptScene->bWireframe);
-
-
-                    gptUI->layout_static(0.0f, 200.0f, 1);
-
-                    if(gptUI->button("Reload Shaders"))
-                        bReloadShaders = true;
-
-                    gptUI->layout_dynamic(0.0f, 1);
-
-                    bool abShaderDebugMode[PL_ARRAYSIZE(apcShaderDebugModeText)] = {0};
-                    abShaderDebugMode[ptScene->tShaderDebugMode] = true;
-                    if(gptUI->begin_combo("Shader Debug Mode", apcShaderDebugModeText[ptScene->tShaderDebugMode], PL_UI_COMBO_FLAGS_HEIGHT_REGULAR))
-                    {
-                        plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
-                        for(uint32_t i = 0; i < PL_ARRAYSIZE(apcShaderDebugModeText); i++)
-                        {
-                            if(gptUI->selectable(apcShaderDebugModeText[i], &abShaderDebugMode[i], 0))
-                            {
-                                if(i == 0)
-                                    ptSettings->tTonemap.tMode = PL_TONEMAP_MODE_SIMPLE;
-                                else
-                                    ptSettings->tTonemap.tMode = PL_TONEMAP_MODE_NONE;
-                                ptScene->tShaderDebugMode = i;
-                                gptUI->close_current_popup();
-                                bReloadShaders = true;
-                                
-                            } 
-                        }
-                        gptUI->end_combo();
-                    }
-
-                    gptUI->separator_text("Probe Selection Table");
-                    if(ptScene->tShaderDebugMode == PL_SHADER_DEBUG_PROBE_VISIBILITY)
-                        gptUI->text("First visibility volume: red = blocked, green = visible, blue = unavailable.");
-                    const plProbeSelectionTable* ptTable = &ptScene->tProbeSelections;
-                    gptUI->labeled_text("Local entries (latest frame)", "%u / %u", ptTable->uCount >= 3 ? ptTable->uCount - 3 : 0, PL_MAX_PROBE_SELECTION_INDEX - 2);
-                    gptUI->labeled_text("Peak local entries (scene lifetime)", "%u", ptTable->uPeakEntries);
-                    gptUI->labeled_text("Overflow requests (latest frame)", "%u", ptTable->uOverflowRequests);
-                    gptUI->labeled_text("Invalid requests (latest frame)", "%u", ptTable->uInvalidRequests);
-                    if(ptTable->uOverflowRequests || ptTable->uInvalidRequests)
-                        gptUI->labeled_text("WARNING", "Some selections fell back; inspect magenta in Probe Selection mode.");
-                    if(ptScene->tShaderDebugMode == PL_SHADER_DEBUG_PROBE_SELECTION)
-                    {
-                        gptUI->labeled_text("Colors", "Nearest local probe; gray = sky; black = no probes");
-                        gptUI->labeled_text("Magenta", "Capacity overflow or invalid selection");
-                    }
-
-                    gptUI->separator_text("Tools");
-                    gptUI->checkbox("Drawables", &ptScene->bToolShowDrawables);
-
-
-
-                    gptUI->separator_text("Views");
-
-                    for(uint32_t uViewIndex = 0; uViewIndex < pl_sb_size(ptScene->sbptViews); uViewIndex++)
-                    {
-                        plView* ptView = ptScene->sbptViews[uViewIndex];
-                        if(gptUI->tree_node_f("View: %u", PL_UI_TREE_NODE_FLAGS_DEFAULT_OPEN, uViewIndex))
-                        {
-                            gptUI->checkbox("Show Origin", &ptView->bShowOrigin);
-                            gptUI->checkbox("Show Grid", &ptView->bShowGrid);
-                            gptUI->checkbox("Show Lights", &ptView->bDrawLightsDebug);
-                            gptUI->checkbox("Show Bounding Boxes", &ptView->bDrawBoundingBoxesDebug);
-                            gptUI->checkbox("Show Names", &ptView->bDrawObjectNames);
-                            gptUI->checkbox("Show BVH", &ptView->bDrawBvhDebug);
-                            gptUI->checkbox("Selected Bounding Box", &ptView->bShowSelectedBoundingBox);
-                            gptUI->checkbox("Frustum Culling", &ptView->bFrustumCulling);
-                            if(gptUI->checkbox("Freeze Culling", &ptView->bFrozenCamera))
-                            {
-                                if(ptView->bFrozenCamera)
-                                    ptView->bFreezeCameraNextFrame = true;
-                            }
-                            gptUI->slider_uint("Outline Width", &ptView->uOutlineWidth, 2, 50, 0);
-                            gptUI->tree_pop();
-                        }
-                    }
-
-                    if(bReloadShaders)
-                    {
-                        pl_renderer_editor_reload_scene_shaders(ptScene);
-                    }
-                    gptUI->tree_pop();
-                }
-            }
-
-
-
-            gptUI->end_window();
-        }
-
-
-    }
+        pl__renderer_draw_tools();
 
     // perform GPU buffer updates
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
