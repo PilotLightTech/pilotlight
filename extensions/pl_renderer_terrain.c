@@ -5,11 +5,11 @@
 /*
 Index of this file:
 // [SECTION] includes
-// [SECTION] structs
-// [SECTION] forward declarations & helpers
+// [SECTION] terrain residency state
+// [SECTION] residency declarations & helpers
 // [SECTION] creation & destruction
 // [SECTION] residency
-// [SECTION] rendering
+// [SECTION] terrain traversal & rendering
 */
 
 //-----------------------------------------------------------------------------
@@ -21,7 +21,7 @@ Index of this file:
 #define PL_REQUEST_QUEUE_SIZE 100
 
 //-----------------------------------------------------------------------------
-// [SECTION] structs
+// [SECTION] terrain residency state
 //-----------------------------------------------------------------------------
 
 // basic types
@@ -52,7 +52,7 @@ typedef struct _plTerrain
     uint32_t                  uTileCount;
     plTerrainProcessTileInfo* atTiles;
     
-    // residency: chunks waiting to be uploaded (one is processed per frame)
+    // residency: queued chunks; at most one request is attempted per scene preparation
     plTerrainResidencyNode tRequestQueue; // sentinel; ptNext is the head
     plTerrainResidencyNode atRequests[PL_REQUEST_QUEUE_SIZE];
     uint32_t*              sbuFreeRequests; // free slots in atRequests
@@ -70,7 +70,7 @@ typedef struct _plTerrain
 } plTerrain;
 
 //-----------------------------------------------------------------------------
-// [SECTION] forward declarations & helpers
+// [SECTION] residency declarations & helpers
 //-----------------------------------------------------------------------------
 
 // rendering
@@ -145,6 +145,9 @@ pl__renderer_terrain_load_chunk_file(plTerrain* ptTerrain, const char* pcPath)
 static plTerrain*
 pl__renderer_terrain_create(plCommandBuffer* ptCmdBuffer, plAssetHandle tAsset)
 {
+    // Owns loaded chunk trees, request/LRU bookkeeping and GPU geometry pools.
+    // The asset handle is a reference; uploaded chunks suballocate the two pools.
+
     plTerrain* ptTerrain = PL_ALLOC(sizeof(plTerrain));
     memset(ptTerrain, 0, sizeof(plTerrain));
 
@@ -221,6 +224,8 @@ pl__renderer_terrain_create(plCommandBuffer* ptCmdBuffer, plAssetHandle tAsset)
 static void
 pl__renderer_terrain_destroy(plTerrain* ptTerrain)
 {
+    // Invalidates borrowed chunk-file/tree pointers immediately. GPU pool deletion is deferred.
+
     plDevice* ptDevice = gptData->ptDevice;
 
     for(uint32_t i = 0; i < pl_sb_size(ptTerrain->sbtChunkFiles); i++)
@@ -340,7 +345,8 @@ pl__remove_from_residency_queue(plTerrain* ptTerrain, plTerrainChunk* ptChunk)
     }
 }
 
-// per frame: uploads the next pending chunk (if any)
+// Called by prepare_scene: attempt one queued request. View/shadow traversal
+// queues missing chunks; resident parents cover children while uploads are pending.
 static void
 pl__renderer_terrain_prepare(plTerrain* ptTerrain)
 {
@@ -619,7 +625,7 @@ pl__request_residency(plTerrain* ptTerrain, plTerrainChunk* ptChunk)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] rendering
+// [SECTION] terrain traversal & rendering
 //-----------------------------------------------------------------------------
 
 // Chunked LOD traversal: draws this chunk, or recurses into its children when

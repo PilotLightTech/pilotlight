@@ -5,19 +5,24 @@
 
 /*
 Index of this file:
-// [SECTION] header mess
+// [SECTION] header guard
 // [SECTION] includes
 // [SECTION] defines
 // [SECTION] global APIs
 // [SECTION] forward declarations
 // [SECTION] enums
-// [SECTION] structs
+// [SECTION] render pass & resource records
+// [SECTION] probe state & capture resources
+// [SECTION] view state
+// [SECTION] scene state
+// [SECTION] renderer context
+// [SECTION] culling & shadow inputs
 // [SECTION] global data
 // [SECTION] internal API
 */
 
 //-----------------------------------------------------------------------------
-// [SECTION] header mess
+// [SECTION] header guard
 //-----------------------------------------------------------------------------
 
 #ifndef PL_RENDERER_INTERNAL_H
@@ -93,7 +98,8 @@ Index of this file:
 // v3: SH atlas stored as RGBA16F (v1/v2 used RGBA32F and are rejected; rebake)
 #define PL_PROBE_ASSET_VERSION 3
 
-// Diffuse volume samples captured (and SH-projected) per frame, in one submission.
+// Diffuse samples captured/projected per scheduler invocation, in one submission.
+// prepare_scene currently invokes the scheduler only on frame slot zero.
 #define PL_PROBE_SAMPLES_PER_FRAME 4
 
 //-----------------------------------------------------------------------------
@@ -234,7 +240,7 @@ enum _plRenderBucket
 } while(0)
 
 //-----------------------------------------------------------------------------
-// [SECTION] structs
+// [SECTION] render pass & resource records
 //-----------------------------------------------------------------------------
 
 typedef struct _plOcean
@@ -317,7 +323,7 @@ typedef struct _plDrawable
     uint32_t        uTransformIndex; // used in regular drawing (instance offset)
     uint32_t        uInstanceIndex;  // used in shadows (instance offset)
     plDrawableFlags tFlags;
-    bool            bCulled; // replace with better system soon
+    bool            bCulled; // scratch overwritten by view/probe/light culling; not persistent visibility
 } plDrawable;
 
 typedef struct _plDrawableResources
@@ -334,6 +340,10 @@ typedef struct _plDrawableResources
     plEntity*       sbtEntities; // for instancing
     uint32_t        uSkinIndex;
 } plDrawableResources;
+
+//-----------------------------------------------------------------------------
+// [SECTION] probe state & capture resources
+//-----------------------------------------------------------------------------
 
 typedef struct _plEnvironmentProbeDataPack
 {
@@ -354,8 +364,8 @@ typedef struct _plEnvironmentProbeDataPack
     plBindGroupHandle atLightingBindGroup[6];
 } plEnvironmentProbeDataPack;
 
-// Capture state of one capture location. Reflection probes and the sky have one;
-// a diffuse volume has one per grid sample (no other per-sample data is kept).
+// CPU scheduling state of one capture location. Reflection probes and the sky
+// have one; volumes have one per grid sample. SH/visibility data live in shared atlases.
 typedef struct _plProbeSample
 {
     plVec3   tCapturePosition; // where it was last captured (detects moves)
@@ -367,6 +377,8 @@ typedef struct _plProbeSample
     bool     bRefreshPending;
 } plProbeSample;
 
+// Used for persistent probe owners and cached capture workspaces. Local owners
+// own filtered outputs/sample state and temporarily borrow raw capture handles.
 typedef struct _plEnvironmentProbeData
 {
     plEntity       tEntity;
@@ -422,9 +434,13 @@ typedef struct _plEnvironmentProbeData
     bool     bBorrowedTextures; // raw textures belong to the slot-independent workspace
 } plEnvironmentProbeData;
 
+//-----------------------------------------------------------------------------
+// [SECTION] view state
+//-----------------------------------------------------------------------------
+
 typedef struct _plView
 {
-    plScene* ptParentScene;
+    plScene* ptParentScene; // borrowed; must outlive this view
     uint32_t uIndex;
     plGpuViewData tViewData;
 
@@ -535,6 +551,10 @@ typedef struct _plView
 
 } plView;
 
+//-----------------------------------------------------------------------------
+// [SECTION] scene state
+//-----------------------------------------------------------------------------
+
 typedef struct _plScene
 {
     plSceneDesc          tInit;
@@ -553,7 +573,9 @@ typedef struct _plScene
     plAssetHandle tSettings;
     plAssetHandle tEnvironment;
 
+    // Scene-owned capture G-buffers, cached by resolution.
     plEnvironmentProbeDataPack* sbtProbeDataPacks;
+    // Shared scratch, rebuilt for the current view or probe face.
     uint32_t* sbuVisibleDrawables;
     uint32_t* asbuRenderBuckets[PL_RENDER_BUCKET_COUNT];
 
@@ -567,7 +589,8 @@ typedef struct _plScene
     plShadowPackData* sbtShadowRectData;
     plPackRect*       sbtShadowRects;
 
-    // view shadow atlas (sun cascades & directional lights; rect 0 is the sun)
+    // One scene-owned image reused by views/captures; prepare/render must remain paired.
+    // Atlas rect 0 is the sun, followed by directional lights.
     plPackRect* sbtShadowViewRects;
     uint32_t    uSunShadowAtlasIndex;
     uint32_t    uSunShadowAtlasResolution;
@@ -787,6 +810,10 @@ typedef struct _plScene
     bool bToolShowDrawables;
 } plScene;
 
+//-----------------------------------------------------------------------------
+// [SECTION] renderer context
+//-----------------------------------------------------------------------------
+
 typedef struct _plRendererData
 {
     bool            bFullyInitialized;
@@ -823,10 +850,10 @@ typedef struct _plRendererData
 
     plScene** sbptScenes;
 
-    // draw stream data
+    // Serial recording scratch shared by all scenes, views and captures
     plDrawStream tDrawStream;
     
-    // dynamic buffer system
+    // Dynamic allocations for the current frame slot; refreshed by begin_frame
     plDynamicDataBlock tCurrentDynamicDataBlock;
 
     // stats
@@ -850,6 +877,10 @@ typedef struct _plRendererData
     // debug tools
     bool bShowTools;
 } plRendererData;
+
+//-----------------------------------------------------------------------------
+// [SECTION] culling & shadow inputs
+//-----------------------------------------------------------------------------
 
 typedef struct _plCullData
 {

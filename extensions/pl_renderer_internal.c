@@ -5,23 +5,42 @@
 /*
 Index of this file:
 // [SECTION] includes
+// [SECTION] probe sample helpers & shader options
 // [SECTION] celestial lighting
 // [SECTION] math & culling helpers
-// [SECTION] job system tasks
-// [SECTION] skinning & GPU buffers
-// [SECTION] shadows
-// [SECTION] resource slots & bindless indices
-// [SECTION] environment probe filtering
-// [SECTION] view render passes
+// [SECTION] culling support & job callbacks
+// [SECTION] skinning
+// [SECTION] buffer growth & suballocation
+// [SECTION] shadow atlas packing
+// [SECTION] point & spot shadows
+// [SECTION] directional shadows
+// [SECTION] sun cascades
+// [SECTION] probe capture G-buffer packs
+// [SECTION] drawable slots & geometry uploads
+// [SECTION] bindless texture indices
+// [SECTION] probe visibility, SH projection & reflection filtering
+// [SECTION] shared geometry & lighting passes
+// [SECTION] view debug geometry
+// [SECTION] picking & outline passes
+// [SECTION] screen-space depth, AO & indirect lighting
+// [SECTION] bloom
 // [SECTION] clouds
-// [SECTION] post processing
-// [SECTION] environment probe rendering
-// [SECTION] resource creation
-// [SECTION] scene setup
-// [SECTION] debug view
-// [SECTION] sky probe
+// [SECTION] aerial perspective, tonemapping & FXAA
+// [SECTION] probe capture workspaces & recording
+// [SECTION] probe scheduling & GPU records
+// [SECTION] scene bindings & atmosphere resources
+// [SECTION] shader layouts & pipeline creation
+// [SECTION] scene textures, buffers & BRDF LUT
+// [SECTION] view resources & bindings
+// [SECTION] probe output & capture resources
+// [SECTION] skybox conversion
+// [SECTION] shared renderer resource initialization
+// [SECTION] scene membership & instance updates
+// [SECTION] material shader variants
+// [SECTION] debug drawlist population
+// [SECTION] global sky probe capture
 // [SECTION] probe selection
-// [SECTION] water simulation
+// [SECTION] ocean resource lifecycle & FFT simulation
 */
 
 //-----------------------------------------------------------------------------
@@ -29,6 +48,10 @@ Index of this file:
 //-----------------------------------------------------------------------------
 
 #include "pl_renderer_internal.h"
+
+//-----------------------------------------------------------------------------
+// [SECTION] probe sample helpers & shader options
+//-----------------------------------------------------------------------------
 
 static plVec3 pl__renderer_probe_position(plScene*, const plEnvironmentProbeData*, uint32_t uSample);
 
@@ -254,7 +277,7 @@ pl__camera_build_perspective_frustum(const plCamera* ptCamera, plFrustum* ptFrus
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] job system tasks
+// [SECTION] culling support & job callbacks
 //-----------------------------------------------------------------------------
 
 // Cache the same plane intersections and corner order used by GJK support.
@@ -431,7 +454,7 @@ pl__renderer_cull_spot_light_job(plInvocationData tInvoData, void* pData, void* 
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] skinning & GPU buffers
+// [SECTION] skinning
 //-----------------------------------------------------------------------------
 
 static void
@@ -493,6 +516,10 @@ pl__renderer_perform_skinning(plCommandBuffer* ptCommandBuffer, plScene* ptScene
     }
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] buffer growth & suballocation
+//-----------------------------------------------------------------------------
 
 static bool
 pl__renderer_grow_buffer(plScene* ptScene, plBufferHandle* ptHandle, uint64_t uCapacity)
@@ -653,7 +680,7 @@ pl__renderer_reserve_lighting_buffers(plScene* ptScene)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] shadows
+// [SECTION] shadow atlas packing
 //-----------------------------------------------------------------------------
 
 static bool
@@ -820,9 +847,12 @@ pl__renderer_pack_view_shadow_atlas(plScene* ptScene)
     return bPacked;
 }
 
-// Point & spot light shadows. The first pass places each light in the shadow
-// atlas & uploads its view-projection(s) (6 cube faces for point lights); the
-// second culls casters per light & draws them into the light's atlas rect.
+//-----------------------------------------------------------------------------
+// [SECTION] point & spot shadows
+//-----------------------------------------------------------------------------
+
+// Use the already packed atlas rectangles to upload light view/projection data
+// (6 cube faces for point lights), then cull and draw casters for each light.
 static void
 pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptScene, const plCamera** atCameras, uint32_t uCameraCount)
 {
@@ -1448,9 +1478,13 @@ pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptS
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
 
-// Probe captures render their shadow maps once and share them across all six
-// faces, so fit the cube enclosing every face frustum (out to fExtent) instead of
-// a single face's frustum.
+//-----------------------------------------------------------------------------
+// [SECTION] directional shadows
+//-----------------------------------------------------------------------------
+
+// Each probe capture-recorder invocation shares shadow maps across its faces.
+// Fit the cube enclosing all six face frusta, including faces captured on later
+// scheduler turns, rather than fitting only the current face.
 static inline void
 pl__renderer_probe_shadow_cube(const plCamera* ptCamera, float fExtent, plVec3 atCorners[8])
 {
@@ -1882,6 +1916,10 @@ pl__renderer_generate_direction_view_map(plCommandBuffer* ptCommandBuffer, plSce
 
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] sun cascades
+//-----------------------------------------------------------------------------
 
 static void
 pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* ptScene, plGpuViewData* ptViewData, plBufferHandle tViewBuffer, plBufferHandle tSunCameraBuffer, const plCamera* ptSceneCamera, plBindGroupHandle tBindGroup, bool bProbe)
@@ -2589,7 +2627,7 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] resource slots & bindless indices
+// [SECTION] probe capture G-buffer packs
 //-----------------------------------------------------------------------------
 
 // Probes of the same resolution share one set of cube g-buffer textures (a
@@ -2747,6 +2785,10 @@ pl__renderer_probe_data_pack_index(plScene* ptScene, uint32_t uResolution)
     pl_sb_push(ptScene->sbtProbeDataPacks, tPack);
     return pl_sb_size(ptScene->sbtProbeDataPacks) - 1;
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] drawable slots & geometry uploads
+//-----------------------------------------------------------------------------
 
 static uint32_t
 pl__renderer_get_or_create_material_slot(plScene* ptScene, plAssetHandle tMaterial)
@@ -3132,6 +3174,10 @@ pl__renderer_add_drawable_data_to_global_buffer(plScene* ptScene, uint32_t uDraw
     return true;
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] bindless texture indices
+//-----------------------------------------------------------------------------
+
 static uint32_t
 pl__renderer_get_bindless_texture_index(plScene* ptScene, plTextureHandle tTexture)
 {
@@ -3221,7 +3267,7 @@ pl__renderer_return_bindless_cube_texture_index(plScene* ptScene, plTextureHandl
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] environment probe filtering
+// [SECTION] probe visibility, SH projection & reflection filtering
 //-----------------------------------------------------------------------------
 
 // Convert each captured depth face before the shared depth texture is reused.
@@ -3565,7 +3611,7 @@ pl__renderer_probe_create_environment_map(plScene* ptScene, plEnvironmentProbeDa
                 .uThreadPerGroupZ = 2
             };
 
-            plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "env cube 4");
+            plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "reflection GGX filtering");
             gptGfx->begin_command_recording(ptCommandBuffer);
 
             plDynamicBinding tDynamicBinding = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynFilterSpec));
@@ -3596,7 +3642,7 @@ pl__renderer_probe_create_environment_map(plScene* ptScene, plEnvironmentProbeDa
             gptGfx->submit_command_buffer(ptCommandBuffer, &tSubmitInfo);
             gptGfx->return_command_buffer(ptCommandBuffer);
 
-            ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "env cube 5");
+            ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "reflection GGX texture upload");
             gptGfx->begin_command_recording(ptCommandBuffer);
             gptGfx->begin_compute_pass(ptCommandBuffer, NULL);
 
@@ -3664,7 +3710,7 @@ pl__renderer_probe_create_environment_map(plScene* ptScene, plEnvironmentProbeDa
                 .uThreadPerGroupZ = 2
             };
 
-            plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "env cube 4");
+            plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "reflection sheen filtering");
             gptGfx->begin_command_recording(ptCommandBuffer);
 
             plDynamicBinding tDynamicBinding = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynFilterSpec));
@@ -3695,7 +3741,7 @@ pl__renderer_probe_create_environment_map(plScene* ptScene, plEnvironmentProbeDa
             gptGfx->submit_command_buffer(ptCommandBuffer, &tSubmitInfo);
             gptGfx->return_command_buffer(ptCommandBuffer);
 
-            ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "env cube 5");
+            ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "reflection sheen texture upload");
             gptGfx->begin_command_recording(ptCommandBuffer);
             gptGfx->begin_compute_pass(ptCommandBuffer, NULL);
 
@@ -3735,6 +3781,10 @@ pl__renderer_probe_create_environment_map(plScene* ptScene, plEnvironmentProbeDa
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] shared geometry & lighting passes
+//-----------------------------------------------------------------------------
+
 typedef struct _plGbufferFillPassInfo
 {
     plRenderBucket    tBucket;
@@ -3743,10 +3793,6 @@ typedef struct _plGbufferFillPassInfo
     plBindGroupHandle tBG2;
     plDrawArea*       ptArea;
 } plGbufferFillPassInfo;
-
-//-----------------------------------------------------------------------------
-// [SECTION] view render passes
-//-----------------------------------------------------------------------------
 
 static void
 pl__render_view_gbuffer_fill_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, plGbufferFillPassInfo* ptInfo)
@@ -3757,7 +3803,7 @@ pl__render_view_gbuffer_fill_pass(plScene* ptScene, plCommandBuffer* ptCommandBu
     plDrawStream*  ptStream  = &gptData->tDrawStream;
 
 
-    gptGfx->push_debug_group(ptCommandBuffer, "G-Buffer Fill Double Sided", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
+    gptGfx->push_debug_group(ptCommandBuffer, "G-Buffer Fill", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
     gptGfx->set_depth_bias(ptCommandBuffer, 0.0f, 0.0f, 0.0f);
 
     const uint32_t uVisibleDeferredDoubleSidedDrawCount = pl_sb_size(ptScene->asbuRenderBuckets[ptInfo->tBucket]);
@@ -4205,7 +4251,7 @@ pl__render_view_full_screen_blit(plView* ptView)
 {
     plCommandPool* ptCmdPool = gptStarter->get_current_command_pool();
 
-    plCommandBuffer* ptSceneCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "main scene blit");
+    plCommandBuffer* ptSceneCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "transmission snapshots and color mipmaps");
     gptGfx->begin_command_recording(ptSceneCmdBuffer);
 
     // Metal 4 does not implicitly order passes, even on the same queue.
@@ -4347,6 +4393,10 @@ pl__render_view_transmission_pass(plView* ptView, plCommandBuffer* ptCommandBuff
     gptGfx->pop_debug_group(ptCommandBuffer);
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] view debug geometry
+//-----------------------------------------------------------------------------
+
 static void
 pl__render_view_probe_debug_pass(plView* ptView, plCommandBuffer* ptCommandBuffer, const plCamera* ptCamera)
 {
@@ -4469,7 +4519,7 @@ pl__render_view_debug_pass(plView* ptView, const plCamera* ptCamera, const plCam
     plCommandPool* ptCmdPool = gptStarter->get_current_command_pool();
     const plVec2 tDimensions = ptView->tTargetSize;
 
-    plCommandBuffer* ptPostCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "tonemap");
+    plCommandBuffer* ptPostCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "view debug drawlists");
     gptGfx->begin_command_recording(ptPostCmdBuffer);
 
     plRenderInfo tRenderInfo = {
@@ -4550,6 +4600,10 @@ pl__render_view_debug_pass(plView* ptView, const plCamera* ptCamera, const plCam
     gptGfx->submit_command_buffer(ptPostCmdBuffer, &tPostSubmitInfo);
     gptGfx->return_command_buffer(ptPostCmdBuffer);
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] picking & outline passes
+//-----------------------------------------------------------------------------
 
 // Reject only boxes wholly outside a side plane of the picked pixel's frustum.
 // Homogeneous planes avoid divisions at the eye plane and work with either projection.
@@ -4767,7 +4821,7 @@ pl__render_view_uv_pass(plView* ptView)
     plDevice* ptDevice  = gptData->ptDevice;
     plScene* ptScene = ptView->ptParentScene;
 
-    plCommandBuffer* ptUVCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "uv");
+    plCommandBuffer* ptUVCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "outline seed coordinates");
     gptGfx->begin_command_recording(ptUVCmdBuffer);
 
     plRenderInfo tUVRenderInfo = {
@@ -4801,7 +4855,7 @@ pl__render_view_uv_pass(plView* ptView)
     };
 
     gptGfx->begin_render_pass(ptUVCmdBuffer, &tUVRenderInfo, NULL);
-    gptGfx->push_debug_group(ptUVCmdBuffer, "UV Map", (plVec4){0.33f, 0.72f, 0.10f, 1.0f});
+    gptGfx->push_debug_group(ptUVCmdBuffer, "Outline Seed Coordinates", (plVec4){0.33f, 0.72f, 0.10f, 1.0f});
 
     // submit nonindexed draw using basic API
 
@@ -4960,11 +5014,14 @@ pl__render_view_jfa_pass(plView* ptView)
 static void
 pl__render_view_outline_pass(plView* ptView, const plCamera* ptCamera)
 {
+    // Always composites the HDR image and overlays, even without an active outline.
+    // This prepares tFinalTexture for the following post-processing chain.
+
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, __FUNCTION__);
 
     plCommandPool* ptCmdPool = gptStarter->get_current_command_pool();
 
-    plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "Outline");
+    plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "HDR Copy, Outline and Overlays");
     gptGfx->begin_command_recording(ptCommandBuffer);
 
     // for convenience
@@ -5009,7 +5066,7 @@ pl__render_view_outline_pass(plView* ptView, const plCamera* ptCamera)
     };
 
     gptGfx->begin_render_pass(ptCommandBuffer, &tPostRenderInfo, NULL);
-    gptGfx->push_debug_group(ptCommandBuffer, "Outline", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
+    gptGfx->push_debug_group(ptCommandBuffer, "HDR Copy, Outline and Overlays", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
 
     plDraw tDraw = {
         .uInstanceCount = 1,
@@ -5066,6 +5123,10 @@ pl__render_view_outline_pass(plView* ptView, const plCamera* ptCamera)
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] screen-space depth, AO & indirect lighting
+//-----------------------------------------------------------------------------
+
 // Extend the existing depth/normal buffer with opaque forward surfaces before screen-space effects.
 static void
 pl__render_view_forward_depth_normal_pass(plView* ptView, plCommandBuffer* ptCmd, plDrawArea* ptArea)
@@ -5110,6 +5171,8 @@ pl__render_view_forward_depth_normal_pass(plView* ptView, plCommandBuffer* ptCmd
 static void
 pl__renderer_release_ao(plView* ptView)
 {
+    // Releases optional AO working images, not tAOResult (the view owns that output).
+
     for(uint32_t i = 0; i < 3; i++)
     {
         if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->atAO[i]))
@@ -5337,6 +5400,10 @@ pl__render_view_ssgi_pass(plView* ptView, plCommandBuffer* ptCmd)
     }
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] bloom
+//-----------------------------------------------------------------------------
+
 static void
 pl__render_view_bloom_pass(plView* ptView)
 {
@@ -5500,7 +5567,7 @@ pl__render_view_bloom_pass(plView* ptView)
         };
 
         gptGfx->begin_compute_pass(ptPostCmdBuffer, &tResources);
-        gptGfx->push_debug_group(ptPostCmdBuffer, "upscale", (plVec4){0.0f, 0.32f, 0.10f, 1.0f});
+        gptGfx->push_debug_group(ptPostCmdBuffer, "Bloom Upsample", (plVec4){0.0f, 0.32f, 0.10f, 1.0f});
 
         plDynamicBinding tTonemapDynamicBinding = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynBloomData));
         plGpuDynBloomData* ptTonemapData = (plGpuDynBloomData*)tTonemapDynamicBinding.pcData;
@@ -6069,7 +6136,7 @@ pl__render_view_cloud_pass(plView* ptView, plCommandBuffer* ptPostCmdBuffer)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] post processing
+// [SECTION] aerial perspective, tonemapping & FXAA
 //-----------------------------------------------------------------------------
 
 static void
@@ -6079,7 +6146,7 @@ pl__render_view_aerial_pass(plView* ptView)
     plDevice*      ptDevice  = gptData->ptDevice;
     plScene*       ptScene   = ptView->ptParentScene;
 
-    plCommandBuffer* ptPostCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "tonemap");
+    plCommandBuffer* ptPostCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "aerial perspective composite");
     gptGfx->begin_command_recording(ptPostCmdBuffer);
 
     const plPassResources tResources = {
@@ -6285,7 +6352,7 @@ pl__render_view_fxaa_pass(plView* ptView)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] environment probe rendering
+// [SECTION] probe capture workspaces & recording
 //-----------------------------------------------------------------------------
 
 static plProbeCaptureSettings*
@@ -6425,6 +6492,9 @@ pl__renderer_probe_begin_capture(plScene* ptScene, plEnvironmentProbeData* ptPro
 static void
 pl__renderer_probe_end_capture(plScene* ptScene, plEnvironmentProbeData* ptProbe, uint32_t uIndex)
 {
+    // Detach borrowed handles without freeing the cached workspace. Raw faces must
+    // survive across scheduler turns until incremental capture/filtering is complete.
+
     ptProbe->tRawOutputTexture = (plTextureHandle){0};
     ptProbe->tRawDistanceTexture = (plTextureHandle){0};
     ptProbe->tViewBuffer = (plBufferHandle){0};
@@ -6606,7 +6676,7 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
                 .uThreadPerGroupZ = 1
             };
 
-            // vertical blur
+            // Integrate the sky-view LUT for this camera.
             gptGfx->bind_compute_shader(ptSunCmdBuffer, ptScene->tSkyViewLutShader);
             plBindGroupHandle atSkyLutBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptProbe->tViewBG, ptScene->tSkyProbeLutBG2 };
             gptGfx->bind_compute_bind_groups(ptSunCmdBuffer, ptScene->tSkyViewLutShader, 0, PL_ARRAYSIZE(atSkyLutBGs), atSkyLutBGs, 0, NULL);
@@ -6990,9 +7060,16 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] probe scheduling & GPU records
+//-----------------------------------------------------------------------------
+
 static void
 pl__renderer_probe_update_all(plScene* ptScene)
 {
+    // Called on frame slot zero. Publish currently initialized owner records before
+    // recording local captures; first-time outputs enter selection on a later invocation.
+
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, __FUNCTION__);
 
     const plEcsTypeKey tTransformComponentType =gptTransform->get_ecs_type_key_transform();
@@ -7338,7 +7415,7 @@ pl__renderer_probe_update_all(plScene* ptScene)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] resource creation
+// [SECTION] scene bindings & atmosphere resources
 //-----------------------------------------------------------------------------
 
 static void
@@ -7563,6 +7640,10 @@ pl__renderer_scene_create_sky_luts_textures(plScene* ptScene)
         ptScene->abSunTransmissionLutDirty[i] = true; // new textures have no contents yet
     }
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] shader layouts & pipeline creation
+//-----------------------------------------------------------------------------
 
 static void
 pl__renderer_scene_create_bindgroup_layouts(plScene* ptScene)
@@ -9336,6 +9417,10 @@ pl__renderer_scene_create_shaders(plScene* ptScene)
     gptShader->set_options(&tOriginalOptions);
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] scene textures, buffers & BRDF LUT
+//-----------------------------------------------------------------------------
+
 static void
 pl__renderer_scene_create_textures(plScene* ptScene)
 {
@@ -9349,7 +9434,7 @@ pl__renderer_scene_create_textures(plScene* ptScene)
         .uMips         = 1,
         .eType         = PL_TEXTURE_TYPE_2D,
         .eUsage        = PL_TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT | PL_TEXTURE_USAGE_SAMPLED,
-        .pcDebugName   = "shadow map"
+        .pcDebugName   = "point and spot shadow atlas"
     };
     gptStarter->create_texture(&tShadowDepthTextureDesc, NULL, 0, &ptScene->tShadowTexture);
     
@@ -9361,7 +9446,7 @@ pl__renderer_scene_create_textures(plScene* ptScene)
         .uMips         = 1,
         .eType         = PL_TEXTURE_TYPE_2D,
         .eUsage        = PL_TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT | PL_TEXTURE_USAGE_SAMPLED,
-        .pcDebugName   = "shadow map"
+        .pcDebugName   = "sun and directional shadow atlas"
     };
     gptStarter->create_texture(&tSunShadowDepthTextureDesc, NULL, 0, &ptScene->tSunShadowTexture);
     
@@ -9479,7 +9564,7 @@ pl__renderer_scene_create_brdf_lut(plScene* ptScene)
     plCommandPool* ptCmdPool = gptStarter->get_current_command_pool();
     plTimelineSemaphore* ptSemaphore = gptStarter->get_current_timeline_semaphore();
 
-    plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "env cube 2");
+    plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "BRDF LUT integration");
     gptGfx->begin_command_recording(ptCommandBuffer);
 
     gptData->tCurrentDynamicDataBlock = gptGfx->allocate_dynamic_data_block(gptData->ptDevice);
@@ -9524,7 +9609,7 @@ pl__renderer_scene_create_brdf_lut(plScene* ptScene)
     gptGfx->wait_on_command_buffer(ptCommandBuffer);
     gptGfx->return_command_buffer(ptCommandBuffer);
 
-    ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "env cube 3");
+    ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "BRDF LUT texture upload");
     gptGfx->begin_command_recording(ptCommandBuffer);
     gptGfx->begin_compute_pass(ptCommandBuffer, NULL);
 
@@ -9551,6 +9636,10 @@ pl__renderer_scene_create_brdf_lut(plScene* ptScene)
     gptGfx->wait_on_command_buffer(ptCommandBuffer);
     gptGfx->return_command_buffer(ptCommandBuffer);
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] view resources & bindings
+//-----------------------------------------------------------------------------
 
 static void
 pl__renderer_view_create_sky_luts_textures(plView* ptView)
@@ -9597,6 +9686,9 @@ pl__renderer_view_create_sky_luts_textures(plView* ptView)
 static void
 pl__renderer_view_create_textures(plView* ptView)
 {
+    // Creation/growth path: retire replaced images, invalidate dependent history,
+    // and reserve margin beyond the active viewport. The caller refreshes bindings afterward.
+
 
     plDevice* ptDevice = gptData->ptDevice;
     if(gptGfx->is_texture_valid(ptDevice, ptView->tSSGITexture))
@@ -9633,7 +9725,7 @@ pl__renderer_view_create_textures(plView* ptView)
                 .uMips         = 0,
                 .eType         = PL_TEXTURE_TYPE_2D,
                 .eUsage        = PL_TEXTURE_USAGE_SAMPLED | PL_TEXTURE_USAGE_COLOR_ATTACHMENT | PL_TEXTURE_USAGE_INPUT_ATTACHMENT | PL_TEXTURE_USAGE_STORAGE,
-                .pcDebugName = "tRawOutputTexture2"
+                .pcDebugName = "transmission color snapshot"
             };
             gptStarter->create_texture(&tRawOutput2TextureDesc, NULL, 0, &ptView->tTransmissionTexture);
             gptGfx->queue_texture_for_deletion(ptDevice, ptView->tTransmissionDepthTexture);
@@ -9659,7 +9751,7 @@ pl__renderer_view_create_textures(plView* ptView)
         .uMips         = 1,
         .eType         = PL_TEXTURE_TYPE_2D,
         .eUsage        = PL_TEXTURE_USAGE_SAMPLED | PL_TEXTURE_USAGE_COLOR_ATTACHMENT | PL_TEXTURE_USAGE_INPUT_ATTACHMENT | PL_TEXTURE_USAGE_STORAGE,
-        .pcDebugName   = "offscreen final"
+        .pcDebugName   = "view color target"
     };
 
     const plTextureDesc tNormalTextureDesc = {
@@ -10101,6 +10193,10 @@ pl__renderer_view_update_bindgroups(plView* ptView)
     pl__renderer_view_update_sky_luts_bindgroups(ptView);
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] probe output & capture resources
+//-----------------------------------------------------------------------------
+
 static void
 pl__renderer_probe_create_textures(plScene* ptScene, plEnvironmentProbeData* ptProbeData)
 {
@@ -10329,7 +10425,7 @@ pl__renderer_probe_update_capture_bindgroups(plScene* ptScene)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] scene setup
+// [SECTION] skybox conversion
 //-----------------------------------------------------------------------------
 
 void
@@ -10404,7 +10500,7 @@ pl__renderer_scene_load_skybox_from_panorama(plScene* ptScene, const char* pcPat
             .uThreadPerGroupZ = 3
         };
         
-        plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "load skybox 0");
+        plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "panorama to cubemap");
         gptGfx->begin_command_recording(ptCommandBuffer);
 
         const plPassResources tPassResources = {
@@ -10440,7 +10536,7 @@ pl__renderer_scene_load_skybox_from_panorama(plScene* ptScene, const char* pcPat
         };
         gptStarter->create_texture(&tSkyboxTextureDesc, NULL, 0, &ptScene->tSkyboxTexture);
 
-        ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "load skybox 1");
+        ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "skybox upload and mipmaps");
         gptGfx->begin_command_recording(ptCommandBuffer);
         gptGfx->begin_compute_pass(ptCommandBuffer, NULL);
 
@@ -10491,6 +10587,10 @@ pl__renderer_scene_load_skybox_from_panorama(plScene* ptScene, const char* pcPat
 
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] shared renderer resource initialization
+//-----------------------------------------------------------------------------
 
 static bool
 pl__renderer_initialize(void)
@@ -10650,6 +10750,10 @@ pl__renderer_initialize(void)
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
     return true;
 };
+
+//-----------------------------------------------------------------------------
+// [SECTION] scene membership & instance updates
+//-----------------------------------------------------------------------------
 
 static bool
 pl__renderer_add_drawable_objects_to_scene(plScene* ptScene, uint32_t uObjectCount, const plEntity* atObjects)
@@ -10975,7 +11079,7 @@ pl__renderer_add_lights_to_scene(plScene* ptScene, uint32_t uCount, const plEnti
 static void
 pl__renderer_update_instance_buffer(plScene* ptScene)
 {
-    PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, "create shaders");
+    PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, "update shadow instance buffer");
 
     plDevice* ptDevice  = gptData->ptDevice;
     plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
@@ -11035,6 +11139,10 @@ pl__renderer_update_instance_buffer(plScene* ptScene)
 
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] material shader variants
+//-----------------------------------------------------------------------------
 
 static void
 pl__renderer_load_shaders(plScene* ptScene)
@@ -11365,7 +11473,7 @@ pl__renderer_load_shaders(plScene* ptScene)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] debug view
+// [SECTION] debug drawlist population
 //-----------------------------------------------------------------------------
 
 static void
@@ -11571,7 +11679,7 @@ pl__renderer_render_debug_view(plView* ptView, const plRenderViewDesc* ptViewDes
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] sky probe
+// [SECTION] global sky probe capture
 //-----------------------------------------------------------------------------
 
 static void
@@ -11691,7 +11799,7 @@ pl__renderer_update_sky_probe(plScene* ptScene)
 
             if(ptEnvironment->eMode & PL_RENDERER_SKY_MODE_REALISTIC)
             {
-                plCommandBuffer* ptSunCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "sun transmission");
+                plCommandBuffer* ptSunCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "sky probe sky-view LUT");
                 gptGfx->begin_command_recording(ptSunCmdBuffer);
 
                 plPassResources tPassResources0 = {
@@ -11729,7 +11837,7 @@ pl__renderer_update_sky_probe(plScene* ptScene)
                     .uThreadPerGroupZ = 1
                 };
 
-                // vertical blur
+                // Integrate the sky-view LUT for this camera.
                 gptGfx->bind_compute_shader(ptSunCmdBuffer, ptScene->tSkyViewLutShader);
                 plBindGroupHandle atSkyLutBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptScene->tDefaultProbeData.tViewBG, ptScene->tSkyProbeLutBG2 };
                 gptGfx->bind_compute_bind_groups(ptSunCmdBuffer, ptScene->tSkyViewLutShader, 0, PL_ARRAYSIZE(atSkyLutBGs), atSkyLutBGs, 0, NULL);
@@ -11753,7 +11861,7 @@ pl__renderer_update_sky_probe(plScene* ptScene)
                 gptGfx->return_command_buffer(ptSunCmdBuffer);
             }
 
-            plCommandBuffer* ptCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "probe");
+            plCommandBuffer* ptCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "global sky probe capture");
             gptGfx->begin_command_recording(ptCmdBuffer);
 
             uint32_t uFace = ptSample->uCurrentFace + uFaceIndex;
@@ -12062,7 +12170,7 @@ pl__renderer_update_object_probes(plScene* ptScene)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] water simulation
+// [SECTION] ocean resource lifecycle & FFT simulation
 //-----------------------------------------------------------------------------
 
 // Per-scene, per-material spectral oceans. All work runs on the renderer's

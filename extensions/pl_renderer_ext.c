@@ -8,16 +8,22 @@ Index of this file:
 // [SECTION] baked probe assets
 // [SECTION] decals
 // [SECTION] ecs type keys
-// [SECTION] setup & cleanup
+// [SECTION] renderer, scene & view lifecycle
 // [SECTION] editor helpers
-// [SECTION] scene membership
-// [SECTION] frame preparation & rendering
-// [SECTION] frame begin & tools ui
-// [SECTION] misc. getters
+// [SECTION] scene membership removal
+// [SECTION] scene preparation
+// [SECTION] view preparation
+// [SECTION] view rendering
+// [SECTION] terrain inspection
+// [SECTION] frame begin & tools UI
+// [SECTION] drawlist queues & view output
 // [SECTION] asset serialization
-// [SECTION] scene updates & systems
-// [SECTION] ecs component callbacks
-// [SECTION] registration
+// [SECTION] asset invalidation & object updates
+// [SECTION] ECS component callbacks
+// [SECTION] ECS component registration
+// [SECTION] light updates
+// [SECTION] asset registration & type keys
+// [SECTION] scene membership dispatch
 // [SECTION] extension loading
 // [SECTION] unity
 */
@@ -505,12 +511,15 @@ pl_renderer_get_type_key_terrain(void)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] setup & cleanup
+// [SECTION] renderer, scene & view lifecycle
 //-----------------------------------------------------------------------------
 
 bool
 pl_renderer_initialize(const plRendererInit* ptSettings)
 {
+    // Borrows the device; owns the renderer context and descriptor pools.
+    // Shared samplers and fallback textures are initialized on first scene creation.
+
     // allocate renderer data
     gptData = PL_ALLOC(sizeof(plRendererData));
     memset(gptData, 0, sizeof(plRendererData));
@@ -585,6 +594,9 @@ pl_renderer_initialize(const plRendererInit* ptSettings)
 plScene*
 pl_renderer_create_scene(const plSceneDesc* ptInit)
 {
+    // Creates renderer-owned caches/resources. Attach an externally owned component
+    // library with load_component_library; scene destruction does not destroy that library.
+
     if(!gptData->bFullyInitialized)
     {
         pl__renderer_initialize();
@@ -724,6 +736,8 @@ pl_renderer_create_scene(const plSceneDesc* ptInit)
 void
 pl_renderer_destroy_view(plView* ptView)
 {
+    // Destroy views before their parent scene: bindless indices are returned to it here.
+    // GPU handles are queued for retirement; the CPU view and its drawlists are released now.
 
     if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->atSkyLut[0]))
     {
@@ -835,6 +849,8 @@ pl__quat_rotation_y(float fRadians)
 void
 pl_renderer_load_component_library(plScene* ptScene, plComponentLibrary* ptLibrary)
 {
+    // Borrows the library and builds renderer membership from its components.
+    // This populates a scene; it does not tear down membership from a previously loaded library.
 
     ptScene->ptComponentLibrary = ptLibrary;
 
@@ -1053,6 +1069,9 @@ pl_renderer_load_component_library(plScene* ptScene, plComponentLibrary* ptLibra
 void
 pl_renderer_destroy_scene(plScene* ptScene)
 {
+    // The caller must destroy every view first. The view array below is only bookkeeping.
+    // Retire scene GPU resources and free renderer caches; ECS and asset storage remain external.
+
     if(ptScene == NULL)
         return;
 
@@ -1314,6 +1333,8 @@ pl_renderer_create_view(plScene* ptScene, const plViewDesc* ptDesc)
 void
 pl_renderer_resize_view(plView* ptView, plVec2 tDimensions)
 {
+    // Active dimensions change immediately, but main targets grow only past capacity.
+    // Bloom is rebuilt lazily after any resize; use the returned max UV when displaying the view.
 
     plTexture* ptTexture = gptGfx->get_texture(gptData->ptDevice, ptView->tFinalTexture);
 
@@ -1342,6 +1363,9 @@ pl_renderer_resize_view(plView* ptView, plVec2 tDimensions)
 void
 pl_renderer_cleanup(void)
 {
+    // All views and scenes must already be destroyed. Wait for GPU work to finish
+    // before releasing shared descriptor pools and GPU allocators; flush_device is an idle wait.
+
     pl_temp_allocator_free(&gptData->tTempAllocator);
     gptGfx->cleanup_draw_stream(&gptData->tDrawStream);
 
@@ -1403,7 +1427,7 @@ pl_renderer_editor_get_hovered_entity(plView* ptView, plEntity* ptEntityOut)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] scene membership
+// [SECTION] scene membership removal
 //-----------------------------------------------------------------------------
 
 bool
@@ -1678,12 +1702,16 @@ pl_renderer_remove_component_from_scene(plScene* ptScene, plEntity tEntity, plEc
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] frame preparation & rendering
+// [SECTION] scene preparation
 //-----------------------------------------------------------------------------
 
 void
 pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t uCameraCount)
 {
+    // Once per scene after begin_frame: synchronize scene data, submit deformation,
+    // scene shadows and atmosphere work, then advance probes before any view shadows.
+    // bShadowAtlasReady stays false on preparation failure so views retain their previous image.
+
     ptScene->bShadowAtlasReady = false;
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, __FUNCTION__);
 
@@ -2142,7 +2170,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
 
     //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~perform skinning~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    plCommandBuffer* ptSkinningCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "skinning");
+    plCommandBuffer* ptSkinningCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "scene deformation: ocean and skinning");
     gptGfx->begin_command_recording(ptSkinningCmdBuffer);
     pl__ocean_simulate(ptScene, ptSkinningCmdBuffer);
 
@@ -2178,7 +2206,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     // prep
     // Both atlases were packed before recording this frame.
     
-    plCommandBuffer* ptShadowCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "scene shadows");
+    plCommandBuffer* ptShadowCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "point and spot shadows");
     gptGfx->begin_command_recording(ptShadowCmdBuffer);
 
     plRenderInfo tFirstShadowRenderInfo = {
@@ -2196,7 +2224,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     };
 
     gptGfx->begin_render_pass(ptShadowCmdBuffer, &tFirstShadowRenderInfo, NULL);
-    gptGfx->push_debug_group(ptShadowCmdBuffer, "First Shadow", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
+    gptGfx->push_debug_group(ptShadowCmdBuffer, "Point and Spot Shadows", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
 
     pl__renderer_generate_shadow_maps(ptShadowCmdBuffer, ptScene, atCameras, uCameraCount);
 
@@ -2224,7 +2252,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     //-----------------------------------------------------------------------------
     if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_REALISTIC && ptScene->abSunTransmissionLutDirty[uFrameIdx])
     {
-        plCommandBuffer* ptSunCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "sun transmission");
+        plCommandBuffer* ptSunCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "atmosphere transmission and multiscatter LUTs");
         gptGfx->begin_command_recording(ptSunCmdBuffer);
 
         // must declare resources & how they are used
@@ -2258,7 +2286,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
             .uThreadPerGroupZ = 1
         };
 
-        // vertical blur
+        // Integrate atmospheric transmission.
         gptGfx->bind_compute_shader(ptSunCmdBuffer, ptScene->tSunTransmissionLutShader);
         plBindGroupHandle atTransmissionBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptScene->atSunTransmissionBG1[uFrameIdx] };
         gptGfx->bind_compute_bind_groups(ptSunCmdBuffer, ptScene->tSunTransmissionLutShader, 0, PL_ARRAYSIZE(atTransmissionBGs), atTransmissionBGs, 0, NULL);
@@ -2287,7 +2315,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
             .uThreadPerGroupZ = 1
         };
 
-        // vertical blur
+        // Integrate multiple scattering using the transmission LUT.
         gptGfx->bind_compute_shader(ptSunCmdBuffer, ptScene->tSunMultiscatterShader);
         plBindGroupHandle atMultiscatterBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptScene->atSunMultiscatterBG1[uFrameIdx] };
         gptGfx->bind_compute_bind_groups(ptSunCmdBuffer, ptScene->tSunMultiscatterShader, 0, PL_ARRAYSIZE(atMultiscatterBGs), atMultiscatterBGs, 0, NULL);
@@ -2323,7 +2351,9 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     PL_RENDERER_STAT("renderer / scene reflection probes", pl_sb_size(ptScene->sbtProbeData));
     PL_RENDERER_STAT("renderer / scene decals", pl_sb_size(ptScene->sbtDecals));
 
-    if(uFrameIdx == 0) // multiple frames in flight may fight
+    // Probe records and filtered outputs are shared across frame slots. Advance
+    // the scheduler only on slot zero; its sample budget is per invocation, not per displayed frame.
+    if(uFrameIdx == 0)
     {
         pl__renderer_probe_update_all(ptScene);
     }
@@ -2331,9 +2361,16 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] view preparation
+//-----------------------------------------------------------------------------
+
 void
 pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
 {
+    // Writes this camera's constants and the scene-shared sun/directional shadow image.
+    // Render this view before preparing another view of the same scene.
+
     if(!ptView->ptParentScene->bShadowAtlasReady)
         return;
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, __FUNCTION__);
@@ -2384,7 +2421,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
 
     //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~generate CSMs~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    plCommandBuffer* ptCSMCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "sun view csm");
+    plCommandBuffer* ptCSMCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "view sun and directional shadows");
     gptGfx->begin_command_recording(ptCSMCmdBuffer);
 
     plRenderInfo tShadowRenderInfo = {
@@ -2403,7 +2440,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
 
     gptGfx->begin_render_pass(ptCSMCmdBuffer, &tShadowRenderInfo, NULL);
     
-    gptGfx->push_debug_group(ptCSMCmdBuffer, "Sun View CSM", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
+    gptGfx->push_debug_group(ptCSMCmdBuffer, "View Sun and Directional Shadows", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
 
     pl__renderer_generate_sun_shadow_map(ptCSMCmdBuffer, ptScene, &ptView->tViewData, ptView->atViewBuffers[uFrameIdx], ptView->atSunCameraBuffers[uFrameIdx], ptCamera, ptView->atSunCSMBG[uFrameIdx], false);
 
@@ -2516,7 +2553,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
     plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
     if(ptEnvironment->eMode & PL_RENDERER_SKY_MODE_REALISTIC)
     {
-        plCommandBuffer* ptSunCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "sun transmission");
+        plCommandBuffer* ptSunCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "view sky LUT");
         gptGfx->begin_command_recording(ptSunCmdBuffer);
 
         plPassResources tPassResources0 = {
@@ -2554,7 +2591,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
             .uThreadPerGroupZ = 1
         };
 
-        // vertical blur
+        // Integrate the sky-view LUT for this camera.
         gptGfx->bind_compute_shader(ptSunCmdBuffer, ptScene->tSkyViewLutShader);
         plBindGroupHandle atSkyLutBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atViewBG[uFrameIdx], ptView->atSkyLutBG2[uFrameIdx] };
         gptGfx->bind_compute_bind_groups(ptSunCmdBuffer, ptScene->tSkyViewLutShader, 0, PL_ARRAYSIZE(atSkyLutBGs), atSkyLutBGs, 0, NULL);
@@ -2580,7 +2617,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
 
     if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_REALISTIC && ptEnvironment->eFlags & PL_RENDERER_SKY_FLAGS_AERIAL_PERSPECTIVE)
     {
-        plCommandBuffer* ptSunCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "sun aerial lut");
+        plCommandBuffer* ptSunCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "view aerial perspective LUT");
         gptGfx->begin_command_recording(ptSunCmdBuffer);
 
         plPassResources tPassResources0 = {
@@ -2654,9 +2691,16 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] view rendering
+//-----------------------------------------------------------------------------
+
 void
 pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
 {
+    // Consumes the immediately prepared view. Culling flags, buckets and draw-stream
+    // scratch are reused, so recording views is serial even though their color targets differ.
+
     if(!ptView->ptParentScene->bShadowAtlasReady)
         return;
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, __FUNCTION__);
@@ -3199,7 +3243,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         gptGfx->consumer_barrier(ptSceneCmdBuffer, PL_PIPELINE_STAGE_COMPUTE, PL_PIPELINE_STAGE_VERTEX | PL_PIPELINE_STAGE_FRAGMENT, PL_BARRIER_SCOPE_ALL);
         gptGfx->begin_render_pass(ptSceneCmdBuffer, &tForwardRenderInfo, NULL);
         gptGfx->set_depth_bias(ptSceneCmdBuffer, 0.0f, 0.0f, 0.0f);
-        gptGfx->push_debug_group(ptSceneCmdBuffer, "Transparent Lighting", (plVec4){0.33f, 0.02f, 0.20f, 1.0f});
+        gptGfx->push_debug_group(ptSceneCmdBuffer, "Forward Blended Materials", (plVec4){0.33f, 0.02f, 0.20f, 1.0f});
         // Selected blended objects share outline buckets with opaque objects.
         tForwardPassInfo3.iAlphaFilter = 2;
         tForwardPassInfo2.iAlphaFilter = 2;
@@ -3415,7 +3459,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] frame begin & tools ui
+// [SECTION] terrain inspection
 //-----------------------------------------------------------------------------
 
 const plTerrainChunkFile*
@@ -3426,9 +3470,16 @@ pl_renderer_get_terrain_chunk_file(const plScene* ptScene, uint32_t uIndex)
     return &ptScene->ptTerrain->sbtChunkFiles[uIndex].tFile;
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] frame begin & tools UI
+//-----------------------------------------------------------------------------
+
 bool
 pl_renderer_begin_frame(void)
 {
+    // Call after Starter has acquired a reusable graphics frame slot, before scene/view work.
+    // Queued drawlist references and transient descriptors from the previous use are reset here.
+
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, __FUNCTION__);
 
     for(uint32_t i = 0; i < pl_sb_size(gptData->sbptScenes); i++)
@@ -3750,6 +3801,8 @@ pl_renderer_begin_frame(void)
         }
     }
 
+    // Materials and shadow-instance data are shared across frame slots; wait for
+    // both timelines before overwriting them. Per-slot buffers alone do not need this drain.
     if(bFullFlushNeeded)
     {
         gptGfx->wait_semaphore(ptDevice, gptStarter->get_current_timeline_semaphore(), gptStarter->get_current_timeline_value());
@@ -3953,7 +4006,7 @@ pl_renderer_begin_frame(void)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] misc. getters
+// [SECTION] drawlist queues & view output
 //-----------------------------------------------------------------------------
 
 plDrawList3D*
@@ -4593,7 +4646,7 @@ pl__renderer_deserialize_settings(const char* pcName, void* pSettings)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] scene updates & systems
+// [SECTION] asset invalidation & object updates
 //-----------------------------------------------------------------------------
 
 void
@@ -4737,7 +4790,7 @@ pl_renderer_run_object_update_system(plComponentLibrary* ptLibrary)
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] ecs component callbacks
+// [SECTION] ECS component callbacks
 //-----------------------------------------------------------------------------
 
 static void
@@ -5101,7 +5154,7 @@ pl__ecs_probe_volume_deserialize(plJsonObject* ptJson, plComponentLibrary* ptLib
 }
 
 //-----------------------------------------------------------------------------
-// [SECTION] registration
+// [SECTION] ECS component registration
 //-----------------------------------------------------------------------------
 
 void
@@ -5227,6 +5280,10 @@ pl_renderer_register_ecs_components(void)
     gptData->tRendererComponentType = gptEcs->register_type(tRendererDesc, NULL);
 }
 
+//-----------------------------------------------------------------------------
+// [SECTION] light updates
+//-----------------------------------------------------------------------------
+
 void
 pl_renderer_run_light_update_system(plComponentLibrary* ptLibrary)
 {
@@ -5254,6 +5311,10 @@ pl_renderer_run_light_update_system(plComponentLibrary* ptLibrary)
     }
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] asset registration & type keys
+//-----------------------------------------------------------------------------
 
 void
 pl_renderer_register_asset_types(void)
@@ -5298,6 +5359,10 @@ pl_renderer_get_asset_type_key_settings(void)
 {
     return gptData->tAssetTypeKeySettings;
 }
+
+//-----------------------------------------------------------------------------
+// [SECTION] scene membership dispatch
+//-----------------------------------------------------------------------------
 
 void
 pl_renderer_add_component_to_scene(plScene* ptScene, plEntity tEntity, plEcsTypeKey tType)

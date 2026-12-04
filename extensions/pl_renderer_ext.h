@@ -7,16 +7,16 @@
 /*
 Index of this file:
 // [SECTION] implementation notes
-// [SECTION] header mess
-// [SECTION] apis
+// [SECTION] header guards & linkage
+// [SECTION] API version
 // [SECTION] includes
 // [SECTION] forward declarations
-// [SECTION] public api
-// [SECTION] public api struct
-// [SECTION] stable structs
-// [SECTION] structs
+// [SECTION] extension entry points
+// [SECTION] renderer API
+// [SECTION] initialization & view descriptions
+// [SECTION] renderer options & assets
 // [SECTION] enums
-// [SECTION] components
+// [SECTION] ECS components
 */
 
 //-----------------------------------------------------------------------------
@@ -70,7 +70,7 @@ Index of this file:
 */
 
 //-----------------------------------------------------------------------------
-// [SECTION] header mess
+// [SECTION] header guards & linkage
 //-----------------------------------------------------------------------------
  
 #ifndef PL_RENDERER_EXT_H
@@ -81,7 +81,7 @@ extern "C" {
 #endif
 
 //-----------------------------------------------------------------------------
-// [SECTION] apis
+// [SECTION] API version
 //-----------------------------------------------------------------------------
 
 #define plRendererI_version {0, 3, 0}
@@ -161,7 +161,7 @@ typedef int plTonemapMode;     // pl_shader_interop_renderer.h
 typedef int plDrawFlags;       // pl_draw_ext.h
 
 //-----------------------------------------------------------------------------
-// [SECTION] public api
+// [SECTION] extension entry points
 //-----------------------------------------------------------------------------
 
 // extension loading
@@ -169,11 +169,13 @@ PL_API void pl_load_renderer_ext  (plApiRegistryI*, bool reload);
 PL_API void pl_unload_renderer_ext(plApiRegistryI*, bool reload);
 
 //-----------------------------------------------------------------------------
-// [SECTION] public api struct
+// [SECTION] renderer API
 //-----------------------------------------------------------------------------
 
 typedef struct _plRendererI
 {
+    // Lifetime: initialize -> create scenes/views -> destroy views -> destroy scenes -> cleanup.
+    // The caller owns the device and component libraries; keep them valid while in use.
     // setup/shutdown
     bool (*initialize)(const plRendererInit*);
     void (*cleanup)   (void);
@@ -198,11 +200,12 @@ typedef struct _plRendererI
     plBindGroupHandle (*get_view_color_bind_group) (plView*, plVec2* maxUVOut); // for UI/drawing
     void              (*resize_view)               (plView*, plVec2 dims);
 
-    // Per-frame order:
+    // Per-frame order, after Starter successfully begins the graphics frame:
     //   begin_frame()
     //   prepare_scene(...) // once per scene
-    //   prepare_view(...)  // once per visible view
-    //   render_view(...)
+    //   prepare_view(A); render_view(A); prepare_view(B); render_view(B); ...
+    // Pair preparation/rendering: views share the scene's sun/directional shadow image.
+    // These calls also reuse renderer scratch; they are not concurrent recording APIs.
     bool (*begin_frame)  (void);
     void (*prepare_scene)(plScene*, const plCamera**, uint32_t cameraCount);
     void (*prepare_view) (plView*, const plCamera*);
@@ -251,7 +254,7 @@ typedef struct _plRendererI
 } plRendererI;
 
 //-----------------------------------------------------------------------------
-// [SECTION] stable structs
+// [SECTION] initialization & view descriptions
 //-----------------------------------------------------------------------------
 
 typedef struct _plRendererInit
@@ -282,7 +285,7 @@ typedef struct _plRenderViewDesc
 } plRenderViewDesc;
 
 //-----------------------------------------------------------------------------
-// [SECTION] structs
+// [SECTION] renderer options & assets
 //-----------------------------------------------------------------------------
 
 typedef struct _plRenderEnvironment
@@ -572,7 +575,7 @@ enum _plRenderSceneFlags
 };
 
 //-----------------------------------------------------------------------------
-// [SECTION] components
+// [SECTION] ECS components
 //-----------------------------------------------------------------------------
 
 typedef struct _plObjectComponent

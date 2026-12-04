@@ -97,3 +97,7 @@
 - [ ] Renderer: clustered forward lighting vs. current deferred/forward hybrid?
 - [ ] Renderer: should we move to visibility buffers?
 - [ ] World: double-precision positions and camera-relative rendering?
+
+## Miscellaneous
+- [ ] review whether image ops and texture extension should be merged
+- [ ] review work needed to properly move texture ops from resource ext. to new texture extension
