@@ -3382,7 +3382,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
 
     pl__render_view_uv_pass(ptView);
     pl__render_view_jfa_pass(ptView);
-    pl__render_view_outline_pass(ptView, ptCamera);
+    pl__render_view_outline_pass(ptView);
 
     //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~post processing work~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -3409,8 +3409,8 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     if(ptSettings->bFXAAEnabled)
         pl__render_view_fxaa_pass(ptView);
 
-    // add debug stuff after post processing so things like bloom & color don't get
-    // affected
+    // Draw regular debug lists, then gizmos and overlays, after all post-processing
+    // so bloom, fog, tonemapping and FXAA do not alter their colors or edges.
     pl__render_view_debug_pass(ptView, ptCamera, ptCullCamera);
 
     // View workload totals (drawables are instanced batches, not unique objects).

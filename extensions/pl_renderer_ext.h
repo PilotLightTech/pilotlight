@@ -246,7 +246,8 @@ typedef struct _plRendererI
 
     // Queue a borrowed drawlist after begin_frame(), before render_view().
     // Queue resets each frame; keep the list alive through rendering all views.
-    // Overlay draws through geometry, like the gizmo drawlist.
+    // All queued lists draw after post-processing. Overlay draws last through
+    // geometry, like the gizmo drawlist, without testing or writing scene depth.
     void (*queue_drawlist)(plView*, plDrawList3D*, bool overlay);
 
     // misc.

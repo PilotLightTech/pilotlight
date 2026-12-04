@@ -4552,7 +4552,7 @@ pl__render_view_debug_pass(plView* ptView, const plCamera* ptCamera, const plCam
         }
     };
 
-    // begin main renderpass (directly to swapchain)
+    // Load the post-processed view color and retain scene depth for regular debug lists.
 
     const plPassResources tResources = {
         .atTextures = {
@@ -4586,6 +4586,12 @@ pl__render_view_debug_pass(plView* ptView, const plCamera* ptCamera, const plCam
     gptDraw->submit_3d_drawlist(ptView->pt3DSelectionDrawList, ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, PL_DRAW_FLAG_REVERSE_Z_DEPTH | PL_DRAW_FLAG_DEPTH_TEST, 1, &tRenderAttachmentInfo);
     for(uint32_t i = 0; i < pl_sb_size(ptView->sbptQueuedDrawlists); i++)
         gptDraw->submit_3d_drawlist(ptView->sbptQueuedDrawlists[i], ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, PL_DRAW_FLAG_REVERSE_Z_DEPTH | PL_DRAW_FLAG_DEPTH_TEST, 1, &tRenderAttachmentInfo);
+
+    // Overlays draw last without testing or writing depth, so scene geometry and
+    // regular debug lists cannot hide them. Their colors bypass post-processing.
+    gptDraw->submit_3d_drawlist(ptView->pt3DGizmoDrawList, ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, 0, 1, &tRenderAttachmentInfo);
+    for(uint32_t i = 0; i < pl_sb_size(ptView->sbptQueuedOverlayDrawlists); i++)
+        gptDraw->submit_3d_drawlist(ptView->sbptQueuedOverlayDrawlists[i], ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, 0, 1, &tRenderAttachmentInfo);
     gptGfx->end_render_pass(ptPostCmdBuffer);
     gptGfx->end_command_recording(ptPostCmdBuffer);
 
@@ -5012,16 +5018,16 @@ pl__render_view_jfa_pass(plView* ptView)
 }
 
 static void
-pl__render_view_outline_pass(plView* ptView, const plCamera* ptCamera)
+pl__render_view_outline_pass(plView* ptView)
 {
-    // Always composites the HDR image and overlays, even without an active outline.
+    // Always copies the HDR image, even without an active outline.
     // This prepares tFinalTexture for the following post-processing chain.
 
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, __FUNCTION__);
 
     plCommandPool* ptCmdPool = gptStarter->get_current_command_pool();
 
-    plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "HDR Copy, Outline and Overlays");
+    plCommandBuffer* ptCommandBuffer = gptGfx->request_command_buffer(ptCmdPool, "HDR Copy and Outline");
     gptGfx->begin_command_recording(ptCommandBuffer);
 
     // for convenience
@@ -5066,7 +5072,7 @@ pl__render_view_outline_pass(plView* ptView, const plCamera* ptCamera)
     };
 
     gptGfx->begin_render_pass(ptCommandBuffer, &tPostRenderInfo, NULL);
-    gptGfx->push_debug_group(ptCommandBuffer, "HDR Copy, Outline and Overlays", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
+    gptGfx->push_debug_group(ptCommandBuffer, "HDR Copy and Outline", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
 
     plDraw tDraw = {
         .uInstanceCount = 1,
@@ -5098,12 +5104,6 @@ pl__render_view_outline_pass(plView* ptView, const plCamera* ptCamera)
     *gptData->pdDrawCalls += 1.0;
     gptGfx->draw(ptCommandBuffer, 1, &tDraw);
 
-    plRenderAttachmentInfo tRenderAttachmentInfo = {
-        .aeColorFormats = { PL_FORMAT_R16G16B16A16_FLOAT}
-    };
-    gptDraw->submit_3d_drawlist(ptView->pt3DGizmoDrawList, ptCommandBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, 0, 1, &tRenderAttachmentInfo);
-    for(uint32_t i = 0; i < pl_sb_size(ptView->sbptQueuedOverlayDrawlists); i++)
-        gptDraw->submit_3d_drawlist(ptView->sbptQueuedOverlayDrawlists[i], ptCommandBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, 0, 1, &tRenderAttachmentInfo);
     gptGfx->pop_debug_group(ptCommandBuffer);
     gptGfx->end_render_pass(ptCommandBuffer);
 
