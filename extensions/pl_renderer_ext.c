@@ -2038,6 +2038,8 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     // update CPU side scene data
     //-----------------------------------------------------------------------------
 
+    // Derive mutually exclusive fog bits each frame, including active mode changes.
+    ptScene->tSceneData.iSceneFlags &= ~(PL_SCENE_FLAG_LINEAR_FOG | PL_SCENE_FLAG_HEIGHT_FOG);
     if(ptSettings->tFog.tFlags & PL_RENDERER_FOG_FLAGS_ACTIVE)
     {
         if(ptSettings->tFog.tMode == PL_RENDERER_FOG_MODE_LINEAR)
@@ -2045,12 +2047,6 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
         else
             ptScene->tSceneData.iSceneFlags |= PL_SCENE_FLAG_HEIGHT_FOG;
     }
-    else
-    {
-        ptScene->tSceneData.iSceneFlags &= ~PL_SCENE_FLAG_LINEAR_FOG;
-        ptScene->tSceneData.iSceneFlags &= ~PL_SCENE_FLAG_HEIGHT_FOG;
-    }
-
     ptScene->tSceneData.iSceneFlags |= PL_SCENE_FLAG_SHADOWS;
     ptScene->tSceneData.iSceneFlags &= ~PL_SCENE_FLAG_USE_IBL;
     ptScene->tSceneData.iSceneFlags &= ~PL_SCENE_FLAG_USE_NORMAL_MAPS;
