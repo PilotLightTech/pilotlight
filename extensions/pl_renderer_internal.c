@@ -5171,18 +5171,18 @@ pl__render_view_forward_depth_normal_pass(plView* ptView, plCommandBuffer* ptCmd
 static void
 pl__renderer_release_ao(plView* ptView)
 {
-    // Releases optional AO working images, not tAOResult (the view owns that output).
+    // Releases only working levels; tAO.tResult stays valid for lighting bindings.
 
     for(uint32_t i = 0; i < 3; i++)
     {
-        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->atAO[i]))
-            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->atAO[i]);
-        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->atAODepth[i]))
-            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->atAODepth[i]);
-        ptView->atAO[i] = (plTextureHandle){0};
-        ptView->atAODepth[i] = (plTextureHandle){0};
+        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tAO.atVisibility[i]))
+            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAO.atVisibility[i]);
+        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tAO.atDepth[i]))
+            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAO.atDepth[i]);
+        ptView->tAO.atVisibility[i] = (plTextureHandle){0};
+        ptView->tAO.atDepth[i] = (plTextureHandle){0};
     }
-    ptView->tAOSize = (plVec2){0};
+    ptView->tAO.tSize = (plVec2){0};
 }
 
 static void
@@ -5196,13 +5196,13 @@ pl__render_view_ao_pass(plView* ptView, plCommandBuffer* ptCmd)
     PL_RENDERER_STAT("renderer / AO dispatches", iLevels * 2 + 1);
     PL_RENDERER_STAT("renderer / AO output pixels", (double)ptView->tTargetSize.x * ptView->tTargetSize.y);
 
-    if(ptView->tAOSize.x != ptView->tTargetSize.x || ptView->tAOSize.y != ptView->tTargetSize.y)
+    if(ptView->tAO.tSize.x != ptView->tTargetSize.x || ptView->tAO.tSize.y != ptView->tTargetSize.y)
         pl__renderer_release_ao(ptView);
 
-    ptView->tAOSize = ptView->tTargetSize;
+    ptView->tAO.tSize = ptView->tTargetSize;
     for(int i = 0; i < iLevels; i++)
     {
-        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->atAO[i]))
+        if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tAO.atVisibility[i]))
             continue;
         const uint32_t uScale = 1u << i;
         plTextureDesc tDesc = {
@@ -5218,11 +5218,11 @@ pl__render_view_ao_pass(plView* ptView, plCommandBuffer* ptCmd)
             .eUsage      = PL_TEXTURE_USAGE_SAMPLED | PL_TEXTURE_USAGE_STORAGE,
             .pcDebugName = "AO depth"
         };
-        gptStarter->create_texture(&tDesc, NULL, 0, &ptView->atAODepth[i]);
+        gptStarter->create_texture(&tDesc, NULL, 0, &ptView->tAO.atDepth[i]);
 
         tDesc.eFormat = PL_FORMAT_R32G32B32A32_FLOAT;
         tDesc.pcDebugName = "AO visibility";
-        gptStarter->create_texture(&tDesc, NULL, 0, &ptView->atAO[i]);
+        gptStarter->create_texture(&tDesc, NULL, 0, &ptView->tAO.atVisibility[i]);
     }
 
     gptGfx->push_debug_group(ptCmd, "Ambient Occlusion", (plVec4){0.2f, 0.3f, 0.4f, 1.0f});
@@ -5234,8 +5234,8 @@ pl__render_view_ao_pass(plView* ptView, plCommandBuffer* ptCmd)
         const bool bDepth = !bApply && iPass % 2 == 0;
         const int iLevel = bApply ? 0 : iPass / 2;
         const char* pcShader = bApply ? "ao_apply" : (bDepth ? "ao_depth" : "ao_evaluate");
-        plTextureHandle tTarget = bApply ? ptView->tAOResult : (bDepth ? ptView->atAODepth[iLevel] : ptView->atAO[iLevel]);
-        plTextureHandle tSource = bApply ? ptView->atAO[0] : (bDepth ? (iLevel == 0 ? ptView->tDepthTexture : ptView->atAODepth[iLevel - 1]) : ptView->atAODepth[iLevel]);
+        plTextureHandle tTarget = bApply ? ptView->tAO.tResult : (bDepth ? ptView->tAO.atDepth[iLevel] : ptView->tAO.atVisibility[iLevel]);
+        plTextureHandle tSource = bApply ? ptView->tAO.atVisibility[0] : (bDepth ? (iLevel == 0 ? ptView->tDepthTexture : ptView->tAO.atDepth[iLevel - 1]) : ptView->tAO.atDepth[iLevel]);
         plBindGroupDesc tBGDesc = {
             .ptPool      = gptData->aptTempGroupPools[gptGfx->get_current_frame_index()],
             .tLayout     = gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, "ao"),
@@ -5246,8 +5246,8 @@ pl__render_view_ao_pass(plView* ptView, plCommandBuffer* ptCmd)
             .atTextureBindings = {
                 {.uSlot = 0, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .tTexture = tTarget},
                 {.uSlot = 1, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = tSource},
-                {.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = bApply ? ptView->atAO[iLevels == 3 ? 1 : 0] : ptView->tNormalTexture},
-                {.uSlot = 3, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = bApply ? ptView->atAO[iLevels == 3 ? 2 : 0] : ptView->tNormalTexture}
+                {.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = bApply ? ptView->tAO.atVisibility[iLevels == 3 ? 1 : 0] : ptView->tNormalTexture},
+                {.uSlot = 3, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = bApply ? ptView->tAO.atVisibility[iLevels == 3 ? 2 : 0] : ptView->tNormalTexture}
             },
             .atSamplerBindings = {{.uSlot = 5, .tSampler = gptData->tSamplerLinearClamp}}
         };
@@ -9704,7 +9704,7 @@ pl__renderer_view_create_textures(plView* ptView)
         gptGfx->queue_texture_for_deletion(ptDevice, ptView->tAlbedoTexture);
         gptGfx->queue_texture_for_deletion(ptDevice, ptView->tNormalTexture);
         gptGfx->queue_texture_for_deletion(ptDevice, ptView->tAOMetalRoughnessTexture);
-        gptGfx->queue_texture_for_deletion(ptDevice, ptView->tAOResult);
+        gptGfx->queue_texture_for_deletion(ptDevice, ptView->tAO.tResult);
         pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->tContactShadowDepthTexture);
         gptGfx->queue_texture_for_deletion(ptDevice, ptView->tContactShadowDepthTexture);
         gptGfx->queue_texture_for_deletion(ptDevice, ptView->tDepthTexture);
@@ -9818,7 +9818,7 @@ pl__renderer_view_create_textures(plView* ptView)
         .eUsage      = PL_TEXTURE_USAGE_SAMPLED | PL_TEXTURE_USAGE_STORAGE,
         .pcDebugName = "screen AO"
     };
-    gptStarter->create_texture(&tAOResultDesc, NULL, 0, &ptView->tAOResult);
+    gptStarter->create_texture(&tAOResultDesc, NULL, 0, &ptView->tAO.tResult);
     gptStarter->create_texture(&tDepthTextureDesc, NULL, 0, &ptView->tDepthTexture);
     plTextureDesc tContactDepthDesc = tDepthTextureDesc;
     tContactDepthDesc.pcDebugName = "contact shadow depth";
@@ -10151,7 +10151,7 @@ pl__renderer_view_update_bindgroups(plView* ptView)
 
         const plBindGroupUpdateData tViewBGData = {
             .atTextureBindings = {
-                {.uSlot = 9, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tAOResult}
+                {.uSlot = 9, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tAO.tResult}
             },
             .atBufferBindings  = {
                 { .uSlot = 0, .tBuffer = ptView->atViewBuffers[i], .szBufferRange = sizeof(plGpuViewData) },

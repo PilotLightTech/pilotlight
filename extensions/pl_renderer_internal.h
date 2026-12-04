@@ -438,6 +438,16 @@ typedef struct _plEnvironmentProbeData
 // [SECTION] view state
 //-----------------------------------------------------------------------------
 
+// Owned by one view. Working levels follow the active viewport size and are
+// released when AO is disabled; the result follows the main view texture capacity.
+typedef struct _plViewAO
+{
+    plTextureHandle atDepth[3];      // full, half, quarter resolution
+    plTextureHandle atVisibility[3]; // visibility, view depth, encoded normal
+    plVec2          tSize;           // active size used to allocate working levels
+    plTextureHandle tResult;         // retained for lighting bindings even with AO disabled
+} plViewAO;
+
 typedef struct _plView
 {
     plScene* ptParentScene; // borrowed; must outlive this view
@@ -478,10 +488,7 @@ typedef struct _plView
     plTextureHandle* sbtBloomDownChain;            // bloom textures
     plTextureHandle* sbtBloomUpChain;              // bloom textures
     uint32_t         uBloomChainLength;            // chain length used by this view (<= settings, limited by view size)
-    plTextureHandle  atAODepth[3];                 // full, half, quarter resolution
-    plTextureHandle  atAO[3];                      // visibility, view depth, encoded normal
-    plVec2           tAOSize;
-    plTextureHandle  tAOResult;                    // filtered visibility shared by lighting paths
+    plViewAO         tAO;
 
     // GPU buffers
     plBufferHandle atPickBuffer[PL_MAX_FRAMES_IN_FLIGHT];

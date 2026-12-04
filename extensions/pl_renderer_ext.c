@@ -750,7 +750,7 @@ pl_renderer_destroy_view(plView* ptView)
     }
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAlbedoTexture);
     pl__renderer_release_ao(ptView);
-    gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAOResult);
+    gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAO.tResult);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tNormalTexture);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAOMetalRoughnessTexture);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tRawOutputTexture);
@@ -3062,7 +3062,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         gptGfx->begin_render_pass(ptSceneCmdBuffer, &tMainRenderInfo, NULL);
     }
 
-    if(!bAO && gptGfx->is_texture_valid(gptData->ptDevice, ptView->atAO[0]))
+    if(!bAO && gptGfx->is_texture_valid(gptData->ptDevice, ptView->tAO.atVisibility[0]))
         pl__renderer_release_ao(ptView);
 
     // deferred lighting
