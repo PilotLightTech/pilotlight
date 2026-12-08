@@ -786,14 +786,14 @@ pl_renderer_destroy_view(plView* ptView)
     }
     pl_sb_free(ptView->tBloom.sbtDownChain);
     pl_sb_free(ptView->tBloom.sbtUpChain);
-    pl_sb_free(ptView->sbtDLightShadowData);
+    pl_sb_free(ptView->tShadows.sbtDirectionalData);
     
 
     for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
     {
-        gptStarter->return_staging_buffer(&ptView->atSunCameraBuffers[i]);
-        gptStarter->return_staging_buffer(&ptView->atDShadowCameraBuffers[i]);
-        gptStarter->return_staging_buffer(&ptView->atDLightShadowDataBuffer[i]);
+        gptStarter->return_staging_buffer(&ptView->tShadows.atSunCameraBuffers[i]);
+        gptStarter->return_staging_buffer(&ptView->tShadows.atDirectionalCameraBuffers[i]);
+        gptStarter->return_staging_buffer(&ptView->tShadows.atDirectionalDataBuffers[i]);
         gptStarter->return_staging_buffer(&ptView->atViewBuffers[i]);
         gptGfx->queue_buffer_for_deletion(gptData->ptDevice, ptView->atClusterBuffers[i]);
         gptStarter->return_readback_buffer(&ptView->tPicking.atReadbackBuffers[i]);
@@ -1872,7 +1872,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
 
     for(uint32_t j = 0; j < pl_sb_size(ptScene->sbptViews); j++)
     {
-        pl_sb_reset(ptScene->sbptViews[j]->sbtDLightShadowData);
+        pl_sb_reset(ptScene->sbptViews[j]->tShadows.sbtDirectionalData);
     }
 
     for(uint32_t j = 0; j < pl_sb_size(ptScene->sbtProbeData); j++)
@@ -1898,7 +1898,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
 
             for(uint32_t j = 0; j < pl_sb_size(ptScene->sbptViews); j++)
             {
-                pl_sb_add(ptScene->sbptViews[j]->sbtDLightShadowData);
+                pl_sb_add(ptScene->sbptViews[j]->tShadows.sbtDirectionalData);
             }
 
             for(uint32_t j = 0; j < pl_sb_size(ptScene->sbtProbeData); j++)
@@ -2439,13 +2439,13 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
     
     gptGfx->push_debug_group(ptCSMCmdBuffer, "View Sun and Directional Shadows", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
 
-    pl__renderer_generate_sun_shadow_map(ptCSMCmdBuffer, ptScene, &ptView->tViewData, ptView->atViewBuffers[uFrameIdx], ptView->atSunCameraBuffers[uFrameIdx], ptCamera, ptView->atSunCSMBG[uFrameIdx], false);
+    pl__renderer_generate_sun_shadow_map(ptCSMCmdBuffer, ptScene, &ptView->tViewData, ptView->atViewBuffers[uFrameIdx], ptView->tShadows.atSunCameraBuffers[uFrameIdx], ptCamera, ptView->tShadows.atSunBG[uFrameIdx], false);
 
     plCSMInfo tCSMInfo = {
-        .tBindGroup = ptView->atDShadowBG[uFrameIdx],
-        .tDShadowCameraBuffer = ptView->atDShadowCameraBuffers[uFrameIdx],
-        .tDLightShadowDataBuffer = ptView->atDLightShadowDataBuffer[uFrameIdx],
-        .sbtDLightShadowData = ptView->sbtDLightShadowData
+        .tBindGroup = ptView->tShadows.atDirectionalBG[uFrameIdx],
+        .tDShadowCameraBuffer = ptView->tShadows.atDirectionalCameraBuffers[uFrameIdx],
+        .tDLightShadowDataBuffer = ptView->tShadows.atDirectionalDataBuffers[uFrameIdx],
+        .sbtDLightShadowData = ptView->tShadows.sbtDirectionalData
     };
     pl__renderer_generate_direction_view_map(ptCSMCmdBuffer, ptScene, ptCamera, tCSMInfo);
 

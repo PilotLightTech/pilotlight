@@ -517,13 +517,26 @@ typedef struct _plViewOutline
     uint32_t          uWidth;
 } plViewOutline;
 
+// View-owned sun/directional shadow inputs, with GPU resources per frame slot.
+// The atlas image and instance buffer remain scene-owned; captures use their own inputs.
+typedef struct _plViewShadows
+{
+    plGpuDirectionLightShadow* sbtDirectionalData;
+
+    plBindGroupHandle atDirectionalBG[PL_MAX_FRAMES_IN_FLIGHT];
+    plBindGroupHandle atSunBG[PL_MAX_FRAMES_IN_FLIGHT];
+    plBufferHandle    atDirectionalCameraBuffers[PL_MAX_FRAMES_IN_FLIGHT];
+    plBufferHandle    atSunCameraBuffers[PL_MAX_FRAMES_IN_FLIGHT];
+    plBufferHandle    atDirectionalDataBuffers[PL_MAX_FRAMES_IN_FLIGHT];
+} plViewShadows;
+
 typedef struct _plView
 {
     plScene* ptParentScene; // borrowed; must outlive this view
     uint32_t uIndex;
     plGpuViewData tViewData;
 
-    plGpuDirectionLightShadow* sbtDLightShadowData;
+    plViewShadows tShadows;
 
     // bind groups
     plBindGroupHandle tLightingBindGroup;
@@ -531,8 +544,6 @@ typedef struct _plView
     plBindGroupHandle tTonemapBG;
     plBindGroupHandle atViewBG[PL_MAX_FRAMES_IN_FLIGHT];
     plBindGroupHandle tFinalTextureBG; // handed out to draw result (see get_view_color_bind_group)
-    plBindGroupHandle atDShadowBG[PL_MAX_FRAMES_IN_FLIGHT];
-    plBindGroupHandle atSunCSMBG[PL_MAX_FRAMES_IN_FLIGHT];
 
     // size of the rendered area (textures may be larger; see resize_view)
     plVec2 tTargetSize;
@@ -554,9 +565,6 @@ typedef struct _plView
 
     // GPU buffers
     plBufferHandle atViewBuffers[PL_MAX_FRAMES_IN_FLIGHT];
-    plBufferHandle atDShadowCameraBuffers[PL_MAX_FRAMES_IN_FLIGHT];
-    plBufferHandle atSunCameraBuffers[PL_MAX_FRAMES_IN_FLIGHT];
-    plBufferHandle atDLightShadowDataBuffer[PL_MAX_FRAMES_IN_FLIGHT];
     plBufferHandle atClusterBuffers[PL_MAX_FRAMES_IN_FLIGHT];
 
     // picking requests, GPU readback & completed results

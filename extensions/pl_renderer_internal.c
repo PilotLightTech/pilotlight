@@ -650,8 +650,8 @@ pl__renderer_reserve_lighting_buffers(plScene* ptScene)
         for(uint32_t j = 0; j < pl_sb_size(ptScene->sbptViews); j++)
         {
             plView* ptView = ptScene->sbptViews[j];
-            bOkay &= pl__renderer_reserve_buffer(ptScene, &ptView->atDShadowCameraBuffers[i], uDirections * sizeof(plMat4), &bChanged);
-            bOkay &= pl__renderer_reserve_buffer(ptScene, &ptView->atDLightShadowDataBuffer[i], uDirections * sizeof(plGpuDirectionLightShadow), &bChanged);
+            bOkay &= pl__renderer_reserve_buffer(ptScene, &ptView->tShadows.atDirectionalCameraBuffers[i], uDirections * sizeof(plMat4), &bChanged);
+            bOkay &= pl__renderer_reserve_buffer(ptScene, &ptView->tShadows.atDirectionalDataBuffers[i], uDirections * sizeof(plGpuDirectionLightShadow), &bChanged);
         }
     }
     // Index 0 is the sky probe's own capture; the rest are the shared per-resolution workspaces.
@@ -9842,9 +9842,9 @@ pl__renderer_view_create_buffers(plView* ptView)
 
     for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
     {
-        gptStarter->get_staging_buffer(4096, &ptView->atSunCameraBuffers[i], "sun shadow camera buffer");
-        gptStarter->get_staging_buffer(4096, &ptView->atDShadowCameraBuffers[i], "directional shadow camera buffer");
-        gptStarter->get_staging_buffer(PL_MAX_LIGHTS * sizeof(plGpuDirectionLightShadow), &ptView->atDLightShadowDataBuffer[i], "directional shadow buffer");
+        gptStarter->get_staging_buffer(4096, &ptView->tShadows.atSunCameraBuffers[i], "sun shadow camera buffer");
+        gptStarter->get_staging_buffer(4096, &ptView->tShadows.atDirectionalCameraBuffers[i], "directional shadow camera buffer");
+        gptStarter->get_staging_buffer(PL_MAX_LIGHTS * sizeof(plGpuDirectionLightShadow), &ptView->tShadows.atDirectionalDataBuffers[i], "directional shadow buffer");
         gptStarter->get_staging_buffer(sizeof(plGpuViewData), &ptView->atViewBuffers[i], "view buffer");
         gptStarter->get_readback_buffer(sizeof(uint32_t) * 2, &ptView->tPicking.atReadbackBuffers[i], "pick buffer");
         gptStarter->create_buffer(&tClusterDesc, NULL, &ptView->atClusterBuffers[i]);
@@ -9940,8 +9940,8 @@ pl__renderer_view_create_bindgroups(plView* ptView)
 
     for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
     {
-        ptView->atDShadowBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tGlobalBGDesc);
-        ptView->atSunCSMBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tGlobalBGDesc);
+        ptView->tShadows.atDirectionalBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tGlobalBGDesc);
+        ptView->tShadows.atSunBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tGlobalBGDesc);
         ptView->tPicking.atBindGroups[i] = gptGfx->create_bind_group(gptData->ptDevice, &tPickBindGroupDesc);
         ptView->atDeferredBG1[i] = gptGfx->create_bind_group(gptData->ptDevice, &tDeferredBG1Desc);
         ptView->atViewBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tViewBGDesc);
@@ -10103,9 +10103,9 @@ pl__renderer_view_update_bindgroups(plView* ptView)
         const plBindGroupUpdateData tDShadowBGData = {
             .atBufferBindings = {
                 {
-                    .tBuffer       = ptView->atDShadowCameraBuffers[i],
+                    .tBuffer       = ptView->tShadows.atDirectionalCameraBuffers[i],
                     .uSlot         = 0,
-                    .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptView->atDShadowCameraBuffers[i])->tDesc.szByteSize
+                    .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptView->tShadows.atDirectionalCameraBuffers[i])->tDesc.szByteSize
                 },
                 {
                     .tBuffer       = ptScene->tInstanceBuffer,
@@ -10118,9 +10118,9 @@ pl__renderer_view_update_bindgroups(plView* ptView)
         const plBindGroupUpdateData tDShadowBGData2 = {
             .atBufferBindings = {
                 {
-                    .tBuffer       = ptView->atSunCameraBuffers[i],
+                    .tBuffer       = ptView->tShadows.atSunCameraBuffers[i],
                     .uSlot         = 0,
-                    .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptView->atSunCameraBuffers[i])->tDesc.szByteSize
+                    .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptView->tShadows.atSunCameraBuffers[i])->tDesc.szByteSize
                 },
                 {
                     .tBuffer       = ptScene->tInstanceBuffer,
@@ -10130,8 +10130,8 @@ pl__renderer_view_update_bindgroups(plView* ptView)
             }
         };
 
-        gptGfx->update_bind_group(gptData->ptDevice, ptView->atDShadowBG[i], &tDShadowBGData);
-        gptGfx->update_bind_group(gptData->ptDevice, ptView->atSunCSMBG[i], &tDShadowBGData2);
+        gptGfx->update_bind_group(gptData->ptDevice, ptView->tShadows.atDirectionalBG[i], &tDShadowBGData);
+        gptGfx->update_bind_group(gptData->ptDevice, ptView->tShadows.atSunBG[i], &tDShadowBGData2);
 
         const plBindGroupUpdateData tPickBGData = {
             .atBufferBindings = {
@@ -10158,7 +10158,7 @@ pl__renderer_view_update_bindgroups(plView* ptView)
                 { .uSlot = 1, .tBuffer = ptScene->atPointLightBuffer[i], .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptScene->atPointLightBuffer[i])->tDesc.szByteSize},
                 { .uSlot = 2, .tBuffer = ptScene->atSpotLightBuffer[i], .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptScene->atSpotLightBuffer[i])->tDesc.szByteSize},
                 { .uSlot = 3, .tBuffer = ptScene->atDirectionLightBuffer[i], .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptScene->atDirectionLightBuffer[i])->tDesc.szByteSize},
-                { .uSlot = 4, .tBuffer = ptView->atDLightShadowDataBuffer[i], .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptView->atDLightShadowDataBuffer[i])->tDesc.szByteSize},
+                { .uSlot = 4, .tBuffer = ptView->tShadows.atDirectionalDataBuffers[i], .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptView->tShadows.atDirectionalDataBuffers[i])->tDesc.szByteSize},
                 { .uSlot = 5, .tBuffer = ptScene->atPointLightShadowDataBuffer[i], .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptScene->atPointLightShadowDataBuffer[i])->tDesc.szByteSize},
                 { .uSlot = 6, .tBuffer = ptScene->atSpotLightShadowDataBuffer[i], .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptScene->atSpotLightShadowDataBuffer[i])->tDesc.szByteSize},
                 { .uSlot = 7, .tBuffer = ptScene->tGPUProbeDataBuffers, .szBufferRange = gptGfx->get_buffer(gptData->ptDevice, ptScene->tGPUProbeDataBuffers)->tDesc.szByteSize},
