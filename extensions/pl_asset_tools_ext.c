@@ -992,6 +992,7 @@ pl_asset_tools_show_assets(bool* bValue)
                             ptSettings->tSky.tAerialLutResolution.x = (float)saiAerialLutRes[0];
                             ptSettings->tSky.tAerialLutResolution.y = (float)saiAerialLutRes[1];
                             ptSettings->tSky.tAerialLutResolution.z = (float)saiAerialLutRes[2];
+                            gptAsset->mark_changed(tAssetHandle);
                         }
                         gptUI->apply_layout();
                     }

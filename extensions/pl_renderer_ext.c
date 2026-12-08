@@ -3761,17 +3761,9 @@ pl_renderer_begin_frame(void)
             ptScene->tInternalFlags |= PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY;
         }
 
-        if(pl_sb_size(ptScene->sbtDirtyMaterials) > 0)
-        {
+        // Keep checking every scene's mode even after one scene requires a flush.
+        if(pl_sb_size(ptScene->sbtDirtyMaterials) > 0 || (ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY))
             bFullFlushNeeded = true;
-            break;
-        }
-
-        if(ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY)
-        {
-            bFullFlushNeeded = true;
-            break;
-        }
     }
 
     // Materials and shadow-instance data are shared across frame slots; wait for
@@ -4623,17 +4615,25 @@ pl__renderer_deserialize_settings(const char* pcName, void* pSettings)
 //-----------------------------------------------------------------------------
 
 void
-pl_renderer_update_scene_asset(plScene* ptScene, plAssetHandle tMaterial)
+pl_renderer_update_scene_asset(plScene* ptScene, plAssetHandle tAsset)
 {
-    plAssetTypeKey tType =  gptAsset->get_type_key(tMaterial);
+    plAssetTypeKey tType = gptAsset->get_type_key(tAsset);
     if(tType == gptMaterial->get_asset_type_key())
     {
-        pl_sb_push(ptScene->sbtDirtyMaterials, tMaterial);
+        pl_sb_push(ptScene->sbtDirtyMaterials, tAsset);
     }
-    else if(tType == gptData->tAssetTypeKeyEnvironment)
+    else if(tType == gptData->tAssetTypeKeySettings && tAsset.uData == ptScene->tSettings.uData)
     {
-        ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_ALL_PROBES_DIRTY;
+        // Notifications do not identify changed fields; conservatively refresh
+        // settings-dependent LUT images and captured lighting at their existing update points.
         ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_SKY_LUTS_DIRTY;
+        ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_ALL_PROBES_DIRTY;
+    }
+    else if(tType == gptData->tAssetTypeKeyEnvironment && tAsset.uData == ptScene->tEnvironment.uData)
+    {
+        ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_SKY_LUTS_DIRTY;
+        ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_SKYBOX_DIRTY;
+        ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_ALL_PROBES_DIRTY;
     }
 }
 
