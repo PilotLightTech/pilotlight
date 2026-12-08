@@ -5306,23 +5306,23 @@ pl__renderer_ssgi_enabled(plView* ptView)
     return ptSettings->tSSGI.bEnabled && ptSettings->tSSGI.fStrength > 0.0f && ptSettings->tSSGI.fRadius > 0.0f && ptScene->tShaderDebugMode == PL_SHADER_DEBUG_MODE_NONE && ptView->tTargetSize.x > 0 && ptView->tTargetSize.y > 0;
 }
 
-// Trace into a separate texture, then filter and add to HDR before outlines.
 static void
-pl__render_view_ssgi_pass(plView* ptView, plCommandBuffer* ptCmd)
+pl__renderer_release_ssgi_texture(plView* ptView)
 {
     plDevice* ptDevice = gptData->ptDevice;
-    plScene* ptScene = ptView->ptParentScene;
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
-    const plRendererSSGIOptions* ptOptions = &ptSettings->tSSGI;
-    if(!pl__renderer_ssgi_enabled(ptView))
+    if(gptGfx->is_texture_valid(ptDevice, ptView->tSSGITexture))
     {
-        if(gptGfx->is_texture_valid(ptDevice, ptView->tSSGITexture))
-        {
-            gptGfx->queue_texture_for_deletion(ptDevice, ptView->tSSGITexture);
-            ptView->tSSGITexture = (plTextureHandle){0};
-        }
-        return;
+        gptGfx->queue_texture_for_deletion(ptDevice, ptView->tSSGITexture);
+        ptView->tSSGITexture = (plTextureHandle){0};
     }
+}
+
+static void
+pl__renderer_ensure_ssgi_texture(plView* ptView)
+{
+    // Called only for enabled SSGI. Main-target recreation releases this texture;
+    // active viewport changes within the existing HDR capacity reuse it.
+    plDevice* ptDevice = gptData->ptDevice;
     if(!gptGfx->is_texture_valid(ptDevice, ptView->tSSGITexture))
     {
         plTextureDesc tDesc = {
@@ -5334,6 +5334,15 @@ pl__render_view_ssgi_pass(plView* ptView, plCommandBuffer* ptCmd)
         };
         gptStarter->create_texture(&tDesc, NULL, 0, &ptView->tSSGITexture);
     }
+}
+
+// Trace into a separate texture, then filter and add to HDR before outlines.
+static void
+pl__render_view_ssgi_pass(plView* ptView, plCommandBuffer* ptCmd, const plRendererSSGIOptions* ptOptions)
+{
+    plDevice* ptDevice = gptData->ptDevice;
+    plScene* ptScene = ptView->ptParentScene;
+    // The caller has checked enablement and ensured the intermediate texture.
     PL_RENDERER_STAT("renderer / SSGI views", 1);
     PL_RENDERER_STAT("renderer / SSGI output pixels", (double)ptView->tTargetSize.x * ptView->tTargetSize.y);
     plDynamicBinding tDynamic = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynSSGI));
@@ -9742,11 +9751,7 @@ pl__renderer_view_create_textures(plView* ptView)
 
 
     plDevice* ptDevice = gptData->ptDevice;
-    if(gptGfx->is_texture_valid(ptDevice, ptView->tSSGITexture))
-    {
-        gptGfx->queue_texture_for_deletion(ptDevice, ptView->tSSGITexture);
-        ptView->tSSGITexture = (plTextureHandle){0};
-    }
+    pl__renderer_release_ssgi_texture(ptView);
     plVec3 tNewDimensions = {ptView->tTargetSize.x + 300.0f, ptView->tTargetSize.y + 300.0f, 1};
 
     if(gptGfx->is_texture_valid(ptDevice, ptView->tRawOutputTexture))

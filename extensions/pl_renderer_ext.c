@@ -759,8 +759,7 @@ pl_renderer_destroy_view(plView* ptView)
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tDepthTexture);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tOutline.tMaskTexture0);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tOutline.tMaskTexture1);
-    if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tSSGITexture))
-        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tSSGITexture);
+    pl__renderer_release_ssgi_texture(ptView);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tFinalTexture);
     pl__cloud_release_low_resolution(ptView);
     if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tTransmissionTexture))
@@ -3196,7 +3195,10 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         gptGfx->producer_barrier(ptSceneCmdBuffer, PL_PIPELINE_STAGE_ALL, PL_PIPELINE_STAGE_COMPUTE, PL_BARRIER_SCOPE_ALL);
         gptGfx->end_render_pass(ptSceneCmdBuffer);
         if(bSSGI)
-            pl__render_view_ssgi_pass(ptView, ptSceneCmdBuffer);
+        {
+            pl__renderer_ensure_ssgi_texture(ptView);
+            pl__render_view_ssgi_pass(ptView, ptSceneCmdBuffer, &ptSettings->tSSGI);
+        }
         if(bClouds)
         {
             const plRenderEnvironment* ptCloudEnvironment = gptAsset->get_data(ptScene->tEnvironment);
@@ -3250,7 +3252,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     gptGfx->end_render_pass(ptSceneCmdBuffer);
 
     if(!bSSGI)
-        pl__render_view_ssgi_pass(ptView, ptSceneCmdBuffer);
+        pl__renderer_release_ssgi_texture(ptView);
 
     // blit for transmission
     //-----------------------------------------------------------------------------
