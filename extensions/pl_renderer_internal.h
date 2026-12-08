@@ -478,6 +478,18 @@ typedef struct _plViewClouds
     plRenderEnvironment tHistoryEnvironment;
 } plViewClouds;
 
+// View-owned LUTs and their generation/sampling bindings, indexed by frame slot.
+// Transmission and multiscatter LUTs remain scene-owned inputs to these groups.
+typedef struct _plViewAtmosphere
+{
+    plTextureHandle   atSkyViewLut[PL_MAX_FRAMES_IN_FLIGHT];
+    plBindGroupHandle atSkyViewLutBG[PL_MAX_FRAMES_IN_FLIGHT]; // generate the sky-view LUT
+    plBindGroupHandle atSkyBG[PL_MAX_FRAMES_IN_FLIGHT];        // sample it while drawing the sky
+    plTextureHandle   atAerialLut[PL_MAX_FRAMES_IN_FLIGHT];
+    plBindGroupHandle atAerialLutBG[PL_MAX_FRAMES_IN_FLIGHT];   // generate the aerial LUT
+    plBindGroupHandle atAerialBG[PL_MAX_FRAMES_IN_FLIGHT];      // composite into final color using depth
+} plViewAtmosphere;
+
 typedef struct _plView
 {
     plScene* ptParentScene; // borrowed; must outlive this view
@@ -561,13 +573,8 @@ typedef struct _plView
     plVec4 tGridColorThin;
     plVec4 tGridColorThick;
 
-    // atmosphere rendering stuff
-    plTextureHandle   atSkyLut[PL_MAX_FRAMES_IN_FLIGHT];
-    plBindGroupHandle atSkyLutBG2[PL_MAX_FRAMES_IN_FLIGHT];
-    plBindGroupHandle atSkyBG2[PL_MAX_FRAMES_IN_FLIGHT];
-    plTextureHandle   atSkyAerialLut[PL_MAX_FRAMES_IN_FLIGHT];
-    plBindGroupHandle atSkyAerialLutBG2[PL_MAX_FRAMES_IN_FLIGHT];
-    plBindGroupHandle atSkyAerialBG2[PL_MAX_FRAMES_IN_FLIGHT];
+    // atmosphere LUTs & bindings
+    plViewAtmosphere tAtmosphere;
 
     // cloud resources & temporal history
     plViewClouds tClouds;

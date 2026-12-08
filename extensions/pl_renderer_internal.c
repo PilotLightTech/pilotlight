@@ -6171,7 +6171,7 @@ pl__render_view_aerial_pass(plView* ptView)
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
 
     gptGfx->bind_compute_shader(ptPostCmdBuffer, ptScene->tSkyAerialShader);
-    plBindGroupHandle atPostBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atViewBG[uFrameIdx], ptView->atSkyAerialBG2[uFrameIdx] };
+    plBindGroupHandle atPostBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atViewBG[uFrameIdx], ptView->tAtmosphere.atAerialBG[uFrameIdx] };
     gptGfx->bind_compute_bind_groups(ptPostCmdBuffer, ptScene->tSkyAerialShader, 0, PL_ARRAYSIZE(atPostBGs), atPostBGs, 1, &tDynamicBinding);
 
     plDispatch tTonemapDispatch = {
@@ -9647,12 +9647,12 @@ pl__renderer_view_create_sky_luts_textures(plView* ptView)
     plDevice* ptDevice = gptData->ptDevice;
     plRenderSettings* ptSettings = gptAsset->get_data(ptView->ptParentScene->tSettings);
 
-    if(gptGfx->is_texture_valid(ptDevice, ptView->atSkyLut[0]))
+    if(gptGfx->is_texture_valid(ptDevice, ptView->tAtmosphere.atSkyViewLut[0]))
     {
         for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
         {
-            gptGfx->queue_texture_for_deletion(ptDevice, ptView->atSkyLut[i]);
-            gptGfx->queue_texture_for_deletion(ptDevice, ptView->atSkyAerialLut[i]);
+            gptGfx->queue_texture_for_deletion(ptDevice, ptView->tAtmosphere.atSkyViewLut[i]);
+            gptGfx->queue_texture_for_deletion(ptDevice, ptView->tAtmosphere.atAerialLut[i]);
         }
     }
 
@@ -9678,8 +9678,8 @@ pl__renderer_view_create_sky_luts_textures(plView* ptView)
 
     for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
     {
-        gptStarter->create_texture(&tSkyLutDesc, NULL, 0, &ptView->atSkyLut[i]);
-        gptStarter->create_texture(&tAerialLutDesc, NULL, 0, &ptView->atSkyAerialLut[i]);
+        gptStarter->create_texture(&tSkyLutDesc, NULL, 0, &ptView->tAtmosphere.atSkyViewLut[i]);
+        gptStarter->create_texture(&tAerialLutDesc, NULL, 0, &ptView->tAtmosphere.atAerialLut[i]);
     }
 }
 
@@ -9945,10 +9945,10 @@ pl__renderer_view_create_bindgroups(plView* ptView)
         ptView->atPickBindGroup[i] = gptGfx->create_bind_group(gptData->ptDevice, &tPickBindGroupDesc);
         ptView->atDeferredBG1[i] = gptGfx->create_bind_group(gptData->ptDevice, &tDeferredBG1Desc);
         ptView->atViewBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tViewBGDesc);
-        ptView->atSkyLutBG2[i] = gptGfx->create_bind_group(gptData->ptDevice, &tSkyLutBG2Desc);
-        ptView->atSkyAerialLutBG2[i] = gptGfx->create_bind_group(gptData->ptDevice, &tSkyAerialLutBG2Desc);
-        ptView->atSkyBG2[i] = gptGfx->create_bind_group(gptData->ptDevice, &tSkyBG2Desc);
-        ptView->atSkyAerialBG2[i] = gptGfx->create_bind_group(gptData->ptDevice, &tSkyAerialBG2Desc);
+        ptView->tAtmosphere.atSkyViewLutBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tSkyLutBG2Desc);
+        ptView->tAtmosphere.atAerialLutBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tSkyAerialLutBG2Desc);
+        ptView->tAtmosphere.atSkyBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tSkyBG2Desc);
+        ptView->tAtmosphere.atAerialBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tSkyAerialBG2Desc);
     }
 }
 
@@ -9961,38 +9961,38 @@ pl__renderer_view_update_sky_luts_bindgroups(plView* ptView)
     {
         const plBindGroupUpdateData tBGSkyLut = {
             .atTextureBindings = {
-                {.uSlot = 0, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .tTexture = ptView->atSkyLut[i]},
+                {.uSlot = 0, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .tTexture = ptView->tAtmosphere.atSkyViewLut[i]},
                 {.uSlot = 1, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptScene->atSunTransmissionLut[i]},
                 {.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptScene->atSunMultiscatterLut[i]}
             }
         };
-        gptGfx->update_bind_group(gptData->ptDevice, ptView->atSkyLutBG2[i], &tBGSkyLut);
+        gptGfx->update_bind_group(gptData->ptDevice, ptView->tAtmosphere.atSkyViewLutBG[i], &tBGSkyLut);
 
         const plBindGroupUpdateData tBGData4 = {
             .atTextureBindings = {
-                {.uSlot = 0, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .tTexture = ptView->atSkyAerialLut[i]},
+                {.uSlot = 0, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .tTexture = ptView->tAtmosphere.atAerialLut[i]},
                 {.uSlot = 1, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptScene->atSunTransmissionLut[i]},
                 {.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptScene->atSunMultiscatterLut[i]}
             }
         };
-        gptGfx->update_bind_group(gptData->ptDevice, ptView->atSkyAerialLutBG2[i], &tBGData4);
+        gptGfx->update_bind_group(gptData->ptDevice, ptView->tAtmosphere.atAerialLutBG[i], &tBGData4);
 
         const plBindGroupUpdateData tBGData3 = {
             .atTextureBindings = {
-                {.uSlot = 0, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->atSkyLut[i]},
+                {.uSlot = 0, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tAtmosphere.atSkyViewLut[i]},
                 {.uSlot = 1, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptScene->atSunTransmissionLut[i]}
             }
         };
-        gptGfx->update_bind_group(gptData->ptDevice, ptView->atSkyBG2[i], &tBGData3);
+        gptGfx->update_bind_group(gptData->ptDevice, ptView->tAtmosphere.atSkyBG[i], &tBGData3);
 
         const plBindGroupUpdateData tBGData6 = {
             .atTextureBindings = {
                 {.uSlot = 0, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .tTexture = ptView->tFinalTexture},
                 {.uSlot = 1, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tDepthTexture},
-                {.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->atSkyAerialLut[i]}
+                {.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_SAMPLED, .tTexture = ptView->tAtmosphere.atAerialLut[i]}
             }
         };
-        gptGfx->update_bind_group(gptData->ptDevice, ptView->atSkyAerialBG2[i], &tBGData6);
+        gptGfx->update_bind_group(gptData->ptDevice, ptView->tAtmosphere.atAerialBG[i], &tBGData6);
     }
 }
 

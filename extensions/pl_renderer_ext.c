@@ -740,12 +740,12 @@ pl_renderer_destroy_view(plView* ptView)
     // Destroy views before their parent scene: bindless indices are returned to it here.
     // GPU handles are queued for retirement; the CPU view and its drawlists are released now.
 
-    if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->atSkyLut[0]))
+    if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tAtmosphere.atSkyViewLut[0]))
     {
         for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
         {
-            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->atSkyLut[i]);
-            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->atSkyAerialLut[i]);
+            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAtmosphere.atSkyViewLut[i]);
+            gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAtmosphere.atAerialLut[i]);
         }
     }
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAlbedoTexture);
@@ -2571,7 +2571,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
                     .eUsage  = PL_TEXTURE_USAGE_STORAGE,
                     .eAccess = PL_PASS_RESOURCE_ACCESS_WRITE,
                     .eStages = PL_PIPELINE_STAGE_COMPUTE,
-                    .tHandle = ptView->atSkyLut[uFrameIdx]
+                    .tHandle = ptView->tAtmosphere.atSkyViewLut[uFrameIdx]
                 }
             }
         };
@@ -2590,7 +2590,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
 
         // Integrate the sky-view LUT for this camera.
         gptGfx->bind_compute_shader(ptSunCmdBuffer, ptScene->tSkyViewLutShader);
-        plBindGroupHandle atSkyLutBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atViewBG[uFrameIdx], ptView->atSkyLutBG2[uFrameIdx] };
+        plBindGroupHandle atSkyLutBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atViewBG[uFrameIdx], ptView->tAtmosphere.atSkyViewLutBG[uFrameIdx] };
         gptGfx->bind_compute_bind_groups(ptSunCmdBuffer, ptScene->tSkyViewLutShader, 0, PL_ARRAYSIZE(atSkyLutBGs), atSkyLutBGs, 0, NULL);
 
         gptGfx->dispatch(ptSunCmdBuffer, 1, &tDispatch3);
@@ -2635,7 +2635,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
                     .eUsage  = PL_TEXTURE_USAGE_STORAGE,
                     .eAccess = PL_PASS_RESOURCE_ACCESS_WRITE,
                     .eStages = PL_PIPELINE_STAGE_COMPUTE,
-                    .tHandle = ptView->atSkyAerialLut[uFrameIdx]
+                    .tHandle = ptView->tAtmosphere.atAerialLut[uFrameIdx]
                 },
                 {
                     .eUsage  = PL_TEXTURE_USAGE_SAMPLED,
@@ -2663,7 +2663,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
         };
 
         gptGfx->bind_compute_shader(ptSunCmdBuffer, ptScene->tSkyAerialLutShader);
-        plBindGroupHandle atSkyLutBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atViewBG[uFrameIdx], ptView->atSkyAerialLutBG2[uFrameIdx] };
+        plBindGroupHandle atSkyLutBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atViewBG[uFrameIdx], ptView->tAtmosphere.atAerialLutBG[uFrameIdx] };
         gptGfx->bind_compute_bind_groups(ptSunCmdBuffer, ptScene->tSkyAerialLutShader, 0, PL_ARRAYSIZE(atSkyLutBGs), atSkyLutBGs, 1, &tDynamicBinding);
 
         gptGfx->dispatch(ptSunCmdBuffer, 1, &tDispatch2);
@@ -3162,7 +3162,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         uint32_t* ptDynamicData = (uint32_t*)tDynamicBinding.pcData;
         *ptDynamicData = 0; // camera index
         gptGfx->bind_shader(ptSceneCmdBuffer, ptScene->tSkyShader);
-        plBindGroupHandle atSkyBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atViewBG[uFrameIdx], ptView->atSkyBG2[uFrameIdx] };
+        plBindGroupHandle atSkyBGs[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atViewBG[uFrameIdx], ptView->tAtmosphere.atSkyBG[uFrameIdx] };
         gptGfx->bind_graphics_bind_groups(ptSceneCmdBuffer, ptScene->tSkyShader, 0, PL_ARRAYSIZE(atSkyBGs), atSkyBGs, 1, &tDynamicBinding);
         plDraw tDraw = {
             .uInstanceCount = 1,
