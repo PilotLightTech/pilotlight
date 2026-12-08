@@ -757,8 +757,8 @@ pl_renderer_destroy_view(plView* ptView)
     pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->tContactShadowDepthTexture);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tContactShadowDepthTexture);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tDepthTexture);
-    gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tUVMaskTexture0);
-    gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tUVMaskTexture1);
+    gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tOutline.tMaskTexture0);
+    gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tOutline.tMaskTexture1);
     if(gptGfx->is_texture_valid(gptData->ptDevice, ptView->tSSGITexture))
         gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tSSGITexture);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tFinalTexture);
@@ -776,8 +776,8 @@ pl_renderer_destroy_view(plView* ptView)
     gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tFinalTextureBG);
     gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tLightingBindGroup);
     gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tTonemapBG);
-    gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->atOutlineBG[0]);
-    gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->atOutlineBG[1]);
+    gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tOutline.atCompositeBG[0]);
+    gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tOutline.atCompositeBG[1]);
 
     for(uint32_t i = 0; i < pl_sb_size(ptView->tBloom.sbtDownChain); i++)
     {
@@ -1302,7 +1302,7 @@ pl_renderer_create_view(plScene* ptScene, const plViewDesc* ptDesc)
     ptView->bFrustumCulling = true;
 
     // default editor options
-    ptView->uOutlineWidth = 4;
+    ptView->tOutline.uWidth = 4;
     ptView->bShowSelectedBoundingBox = true;
     ptView->fGridCellSize = 0.025f;
     ptView->fGridMinPixelsBetweenCells = 2.0f;
@@ -3706,7 +3706,7 @@ pl__renderer_draw_tools(void)
                             if(ptView->bFrozenCamera)
                                 ptView->bFreezeCameraNextFrame = true;
                         }
-                        gptUI->slider_uint("Outline Width", &ptView->uOutlineWidth, 2, 50, 0);
+                        gptUI->slider_uint("Outline Width", &ptView->tOutline.uWidth, 2, 50, 0);
                         gptUI->tree_pop();
                     }
                 }

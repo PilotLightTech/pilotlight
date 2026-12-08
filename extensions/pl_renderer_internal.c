@@ -4837,7 +4837,7 @@ pl__render_view_uv_pass(plView* ptView)
         },
         .atColorAttachments = {
             {
-                .tTexture       = ptView->tUVMaskTexture0,
+                .tTexture       = ptView->tOutline.tMaskTexture0,
                 .eLoadOp        = PL_LOAD_OP_CLEAR,
                 .eStoreOp       = PL_STORE_OP_STORE,
                 .eUsage         = PL_TEXTURE_USAGE_COLOR_ATTACHMENT,
@@ -4923,7 +4923,7 @@ pl__render_view_jfa_pass(plView* ptView)
 
     // find next power of 2
     uint32_t uJumpDistance = 1;
-    uint32_t uHalfWidth = ptView->uOutlineWidth / 2;
+    uint32_t uHalfWidth = ptView->tOutline.uWidth / 2;
     if (uHalfWidth && !(uHalfWidth & (uHalfWidth - 1))) 
         uJumpDistance = uHalfWidth;
     while(uJumpDistance < uHalfWidth)
@@ -4963,13 +4963,13 @@ pl__render_view_jfa_pass(plView* ptView)
         const plPassResources tResources = {
             .atTextures = {
                 {
-                    .tHandle = ptView->tUVMaskTexture0,
+                    .tHandle = ptView->tOutline.tMaskTexture0,
                     .eStages = PL_SHADER_STAGE_COMPUTE,
                     .eAccess = PL_PASS_RESOURCE_ACCESS_READ_WRITE,
                     .eUsage = PL_TEXTURE_USAGE_STORAGE
                 },
                 {
-                    .tHandle = ptView->tUVMaskTexture1,
+                    .tHandle = ptView->tOutline.tMaskTexture1,
                     .eStages = PL_SHADER_STAGE_COMPUTE,
                     .eAccess = PL_PASS_RESOURCE_ACCESS_READ_WRITE,
                     .eUsage = PL_TEXTURE_USAGE_STORAGE
@@ -4979,7 +4979,7 @@ pl__render_view_jfa_pass(plView* ptView)
         gptGfx->begin_compute_pass(ptJumpCmdBuffer, &tResources);
         gptGfx->push_debug_group(ptJumpCmdBuffer, "JFA", (plVec4){0.73f, 0.02f, 0.80f, 1.0f});
 
-        ptView->uLastUVIndex = (i % 2 == 0) ? 1 : 0;
+        ptView->tOutline.uLastMaskIndex = (i % 2 == 0) ? 1 : 0;
 
         // submit nonindexed draw using basic API
         gptGfx->bind_compute_shader(ptJumpCmdBuffer, tJFAShader);
@@ -4990,7 +4990,7 @@ pl__render_view_jfa_pass(plView* ptView)
         ptJumpDistance->y = tDimensions.y;
         ptJumpDistance->z = fJumpDistance;
 
-        gptGfx->bind_compute_bind_groups(ptJumpCmdBuffer, tJFAShader, 0, 1, &ptView->atJFABindGroups[i % 2], 1, &tDynamicBinding);
+        gptGfx->bind_compute_bind_groups(ptJumpCmdBuffer, tJFAShader, 0, 1, &ptView->tOutline.atJumpFloodBG[i % 2], 1, &tDynamicBinding);
         gptGfx->dispatch(ptJumpCmdBuffer, 1, &tDispach);
 
         // end render pass
@@ -5083,7 +5083,7 @@ pl__render_view_outline_pass(plView* ptView)
 
     plGpuDynPost* ptDynamicData = (plGpuDynPost*)tDynamicBinding.pcData;
     const plVec4 tOutlineColor = (plVec4){(float)sin(gptIOI->get_io()->dTime * 3.0) * 0.25f + 0.75f, 0.0f, 0.0f, 1.0f};
-    ptDynamicData->fTargetWidth = (float)ptView->uOutlineWidth * tOutlineColor.r + 1.0f;
+    ptDynamicData->fTargetWidth = (float)ptView->tOutline.uWidth * tOutlineColor.r + 1.0f;
     ptDynamicData->tOutlineColor = tOutlineColor;
     plVec2 tUVScale = {0};
     pl_renderer_get_view_color_bind_group(ptView, &tUVScale);
@@ -5096,7 +5096,7 @@ pl__render_view_outline_pass(plView* ptView)
 
     plShaderHandle tTonemapShader = gptShaderLibrary->get_shader(ptScene->ptShaderLibrary, "jumpfloodalgo2", &tTonemapVariant);
     gptGfx->bind_shader(ptCommandBuffer, tTonemapShader);
-    plBindGroupHandle atBindGroups[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->atOutlineBG[ptView->uLastUVIndex]};
+    plBindGroupHandle atBindGroups[] = {ptScene->atSceneBindGroups[uFrameIdx], ptView->tOutline.atCompositeBG[ptView->tOutline.uLastMaskIndex]};
     gptGfx->bind_graphics_bind_groups(ptCommandBuffer, tTonemapShader, 0, 2, atBindGroups, 1, &tDynamicBinding);
     gptGfx->set_scissor_region(ptCommandBuffer, tArea.atScissors);
     gptGfx->set_viewport(ptCommandBuffer, tArea.atViewports);
@@ -9708,8 +9708,8 @@ pl__renderer_view_create_textures(plView* ptView)
         pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->tContactShadowDepthTexture);
         gptGfx->queue_texture_for_deletion(ptDevice, ptView->tContactShadowDepthTexture);
         gptGfx->queue_texture_for_deletion(ptDevice, ptView->tDepthTexture);
-        gptGfx->queue_texture_for_deletion(ptDevice, ptView->tUVMaskTexture0);
-        gptGfx->queue_texture_for_deletion(ptDevice, ptView->tUVMaskTexture1);
+        gptGfx->queue_texture_for_deletion(ptDevice, ptView->tOutline.tMaskTexture0);
+        gptGfx->queue_texture_for_deletion(ptDevice, ptView->tOutline.tMaskTexture1);
         gptGfx->queue_texture_for_deletion(ptDevice, ptView->tFinalTexture);
         pl__cloud_release_low_resolution(ptView);
 
@@ -9824,8 +9824,8 @@ pl__renderer_view_create_textures(plView* ptView)
     tContactDepthDesc.pcDebugName = "contact shadow depth";
     gptStarter->create_texture(&tContactDepthDesc, NULL, 0, &ptView->tContactShadowDepthTexture);
     ptView->tViewData.iContactShadowDepthIndex = (int)pl__renderer_get_bindless_texture_index(ptView->ptParentScene, ptView->tContactShadowDepthTexture);
-    gptStarter->create_texture(&tMaskTextureDesc, NULL, 0, &ptView->tUVMaskTexture0);
-    gptStarter->create_texture(&tMaskTextureDesc, NULL, 0, &ptView->tUVMaskTexture1);
+    gptStarter->create_texture(&tMaskTextureDesc, NULL, 0, &ptView->tOutline.tMaskTexture0);
+    gptStarter->create_texture(&tMaskTextureDesc, NULL, 0, &ptView->tOutline.tMaskTexture1);
     gptStarter->create_texture(&tRawOutputTextureDesc, NULL, 0, &ptView->tFinalTexture);
 
     pl__renderer_view_create_sky_luts_textures(ptView);
@@ -9864,16 +9864,16 @@ pl__renderer_view_create_bindgroups(plView* ptView)
         .pcDebugName = "temp jfa bind group"
     };
 
-    ptView->atJFABindGroups[0] = gptGfx->create_bind_group(gptData->ptDevice, &tJFABindGroupDesc);
-    ptView->atJFABindGroups[1] = gptGfx->create_bind_group(gptData->ptDevice, &tJFABindGroupDesc);
+    ptView->tOutline.atJumpFloodBG[0] = gptGfx->create_bind_group(gptData->ptDevice, &tJFABindGroupDesc);
+    ptView->tOutline.atJumpFloodBG[1] = gptGfx->create_bind_group(gptData->ptDevice, &tJFABindGroupDesc);
 
     const plBindGroupDesc tOutlineBGDesc = {
         .ptPool      = gptData->ptBindGroupPool,
         .tLayout     = gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, "jfa_1"),
         .pcDebugName = "temp bind group 0"
     };
-    ptView->atOutlineBG[0] = gptGfx->create_bind_group(gptData->ptDevice, &tOutlineBGDesc);
-    ptView->atOutlineBG[1] = gptGfx->create_bind_group(gptData->ptDevice, &tOutlineBGDesc);
+    ptView->tOutline.atCompositeBG[0] = gptGfx->create_bind_group(gptData->ptDevice, &tOutlineBGDesc);
+    ptView->tOutline.atCompositeBG[1] = gptGfx->create_bind_group(gptData->ptDevice, &tOutlineBGDesc);
 
     // lighting bind group
     const plBindGroupDesc tLightingBindGroupDesc = {
@@ -10004,12 +10004,12 @@ pl__renderer_view_update_bindgroups(plView* ptView)
     const plBindGroupUpdateData tJFABGData0 = {
         .atTextureBindings = {
             {
-                .tTexture = ptView->tUVMaskTexture0,
+                .tTexture = ptView->tOutline.tMaskTexture0,
                 .uSlot    = 0,
                 .eType    = PL_TEXTURE_BINDING_TYPE_STORAGE
             },
             {
-                .tTexture = ptView->tUVMaskTexture1,
+                .tTexture = ptView->tOutline.tMaskTexture1,
                 .uSlot    = 1,
                 .eType    = PL_TEXTURE_BINDING_TYPE_STORAGE
             }
@@ -10018,20 +10018,20 @@ pl__renderer_view_update_bindgroups(plView* ptView)
     const plBindGroupUpdateData tJFABGData1 = {
         .atTextureBindings = {
             {
-                .tTexture = ptView->tUVMaskTexture1,
+                .tTexture = ptView->tOutline.tMaskTexture1,
                 .uSlot    = 0,
                 .eType    = PL_TEXTURE_BINDING_TYPE_STORAGE
             },
             {
-                .tTexture = ptView->tUVMaskTexture0,
+                .tTexture = ptView->tOutline.tMaskTexture0,
                 .uSlot    = 1,
                 .eType    = PL_TEXTURE_BINDING_TYPE_STORAGE
             }
         }
     };
 
-    gptGfx->update_bind_group(gptData->ptDevice, ptView->atJFABindGroups[0], &tJFABGData0);
-    gptGfx->update_bind_group(gptData->ptDevice, ptView->atJFABindGroups[1], &tJFABGData1);
+    gptGfx->update_bind_group(gptData->ptDevice, ptView->tOutline.atJumpFloodBG[0], &tJFABGData0);
+    gptGfx->update_bind_group(gptData->ptDevice, ptView->tOutline.atJumpFloodBG[1], &tJFABGData1);
 
     const plBindGroupUpdateData tBGData = {
         .atTextureBindings = {
@@ -10074,13 +10074,13 @@ pl__renderer_view_update_bindgroups(plView* ptView)
                 .eType    = PL_TEXTURE_BINDING_TYPE_SAMPLED
             },
             {
-                .tTexture = ptView->tUVMaskTexture0,
+                .tTexture = ptView->tOutline.tMaskTexture0,
                 .uSlot    = 1,
                 .eType    = PL_TEXTURE_BINDING_TYPE_SAMPLED
             }
         }
     };
-    gptGfx->update_bind_group(gptData->ptDevice, ptView->atOutlineBG[0], &tOutlineBGData0);
+    gptGfx->update_bind_group(gptData->ptDevice, ptView->tOutline.atCompositeBG[0], &tOutlineBGData0);
 
     const plBindGroupUpdateData tOutlineBGData1 = {
         .atTextureBindings = {
@@ -10090,13 +10090,13 @@ pl__renderer_view_update_bindgroups(plView* ptView)
                 .eType    = PL_TEXTURE_BINDING_TYPE_SAMPLED
             },
             {
-                .tTexture = ptView->tUVMaskTexture1,
+                .tTexture = ptView->tOutline.tMaskTexture1,
                 .uSlot    = 1,
                 .eType    = PL_TEXTURE_BINDING_TYPE_SAMPLED
             }
         }
     };
-    gptGfx->update_bind_group(gptData->ptDevice, ptView->atOutlineBG[1], &tOutlineBGData1);
+    gptGfx->update_bind_group(gptData->ptDevice, ptView->tOutline.atCompositeBG[1], &tOutlineBGData1);
 
     for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
     {

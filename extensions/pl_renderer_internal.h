@@ -505,6 +505,18 @@ typedef struct _plViewPicking
     plEntity tHoveredEntity; // last completed result, also returned when no new result is ready
 } plViewPicking;
 
+// Owned by one view. Mask indices alternate within the jump-flood pass; they
+// are independent of frame slots. The composite also copies raw HDR to final.
+typedef struct _plViewOutline
+{
+    plTextureHandle   tMaskTexture0; // seed coordinates, then jump-flood ping-pong
+    plTextureHandle   tMaskTexture1;
+    plBindGroupHandle atJumpFloodBG[2];
+    plBindGroupHandle atCompositeBG[2]; // indexed by uLastMaskIndex
+    uint32_t          uLastMaskIndex;
+    uint32_t          uWidth;
+} plViewOutline;
+
 typedef struct _plView
 {
     plScene* ptParentScene; // borrowed; must outlive this view
@@ -516,10 +528,7 @@ typedef struct _plView
     // bind groups
     plBindGroupHandle tLightingBindGroup;
     plBindGroupHandle atDeferredBG1[PL_MAX_FRAMES_IN_FLIGHT];
-    plBindGroupHandle atJFABindGroups[2];
     plBindGroupHandle tTonemapBG;
-    plBindGroupHandle atOutlineBG[2]; // indexed using "uLastUVIndex"
-    uint32_t          uLastUVIndex;
     plBindGroupHandle atViewBG[PL_MAX_FRAMES_IN_FLIGHT];
     plBindGroupHandle tFinalTextureBG; // handed out to draw result (see get_view_color_bind_group)
     plBindGroupHandle atDShadowBG[PL_MAX_FRAMES_IN_FLIGHT];
@@ -538,11 +547,10 @@ typedef struct _plView
     plTextureHandle  tTransmissionDepthTexture;    // opaque depth snapshot for water
     plTextureHandle  tTransmissionTexture;         // transmission texture
     plTextureHandle  tFinalTexture;                // output texture
-    plTextureHandle  tUVMaskTexture0;              // outlining (jump flood ping-pong)
-    plTextureHandle  tUVMaskTexture1;              // outlining (jump flood ping-pong)
     plTextureHandle  tSSGITexture;                 // diffuse screen-space GI
     plViewBloom      tBloom;
     plViewAO         tAO;
+    plViewOutline    tOutline;
 
     // GPU buffers
     plBufferHandle atViewBuffers[PL_MAX_FRAMES_IN_FLIGHT];
@@ -573,7 +581,6 @@ typedef struct _plView
     plCamera tCullCamera;
     bool bShowGrid;
     bool bShowSelectedBoundingBox;
-    uint32_t uOutlineWidth;
 
     // grid
     float  fGridCellSize;
