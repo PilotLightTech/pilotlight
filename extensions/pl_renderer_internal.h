@@ -243,6 +243,14 @@ enum _plRenderBucket
 // [SECTION] render pass & resource records
 //-----------------------------------------------------------------------------
 
+// Scene-owned reusable CPU storage for one view or probe face at a time.
+// Bucket order follows active drawable order; this does not sort transparency.
+typedef struct _plRenderBins
+{
+    uint32_t* sbuVisibleDrawables; // main-view picking/stats only; captures leave this empty
+    uint32_t* asbuDrawables[PL_RENDER_BUCKET_COUNT];
+} plRenderBins;
+
 typedef struct _plOcean
 {
     plAssetHandle tMaterial;
@@ -252,6 +260,36 @@ typedef struct _plOcean
     plTextureHandle tDisplacement;
     uint32_t uTextureIndex;
 } plOcean;
+
+typedef struct _plGbufferFillPassInfo
+{
+    plRenderBucket    tBucket;
+    plShaderHandle    tShader;
+    uint32_t          uGlobalIndex;
+    plBindGroupHandle tBG2;
+    plDrawArea*       ptArea;
+} plGbufferFillPassInfo;
+
+typedef struct _plDeferredLightingPassInfo
+{
+    uint32_t uGlobalIndex;
+    uint32_t uProbe;
+    plBindGroupHandle tBG2;
+    bool bProbe;
+    plDrawArea* ptArea;
+} plDeferredLightingPassInfo;
+
+// The caller owns the render pass, barriers, bins and area. This is only the
+// camera/bind-group context needed by the three shared mesh geometry stages.
+typedef struct _plGeometryTarget
+{
+    plBindGroupHandle tGBufferBG;
+    plBindGroupHandle tViewBG;
+    uint32_t          uGlobalIndex; // 0 for a view, cubemap face index for a capture
+    plDrawArea*       ptArea;
+    bool              bProbe;
+    bool              bVisibility; // probe visibility overrides solid single-sided bucket culling
+} plGeometryTarget;
 
 typedef struct _plForwardPassInfo
 {
@@ -638,9 +676,8 @@ typedef struct _plScene
 
     // Scene-owned capture G-buffers, cached by resolution.
     plEnvironmentProbeDataPack* sbtProbeDataPacks;
-    // Shared scratch, rebuilt for the current view or probe face.
-    uint32_t* sbuVisibleDrawables;
-    uint32_t* asbuRenderBuckets[PL_RENDER_BUCKET_COUNT];
+    // Rebuilt and consumed serially for each view/probe face; freed with the scene.
+    plRenderBins tRenderBins;
 
     // Lifetime total; independent of the per-frame stats reset.
     uint64_t          uResourceGrowthCount;

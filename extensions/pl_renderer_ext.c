@@ -1187,9 +1187,9 @@ pl_renderer_destroy_scene(plScene* ptScene)
 
     for(uint32_t i = 0; i < PL_RENDER_BUCKET_COUNT; i++)
     {
-        pl_sb_free(ptScene->asbuRenderBuckets[i]);
+        pl_sb_free(ptScene->tRenderBins.asbuDrawables[i]);
     }
-    pl_sb_free(ptScene->sbuVisibleDrawables);
+    pl_sb_free(ptScene->tRenderBins.sbuVisibleDrawables);
 
     for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
     {
@@ -2759,7 +2759,6 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     if(ptCullCamera)
         pl__renderer_prepare_cull_frustum(&tCullData);
 
-    pl_sb_reset(ptScene->sbuVisibleDrawables);
     if(ptCullCamera)
     {
         plJobDesc tJobDesc = {
@@ -2776,10 +2775,9 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, "binning");
 
-    for(uint32_t i = 0; i < PL_RENDER_BUCKET_COUNT; i++)
-    {
-        pl_sb_reset(ptScene->asbuRenderBuckets[i]);
-    }
+    // Reuse this scene's bins only after the preceding view/capture has been recorded.
+    plRenderBins* ptBins = &ptScene->tRenderBins;
+    pl__renderer_reset_render_bins(ptBins);
 
     for(uint32_t i = 0; i < uDrawableCount; i++)
     {
@@ -2793,85 +2791,12 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         bool bVisible = ptCullCamera ? !ptDrawable->bCulled : true;
         if(bVisible)
         {
-            // outlined objects
-            if(ptObject->tFlags & PL_OBJECT_FLAGS_OUTLINE)
+            const plRenderBucket tBucket = pl__renderer_classify_drawable(ptDrawable, ptMaterial, (ptObject->tFlags & PL_OBJECT_FLAGS_OUTLINE) != 0, false);
+            if(tBucket != PL_RENDER_BUCKET_COUNT)
             {
-                if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_FOLIAGE)
-                {
-                    pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FOLIAGE_OUTLINE], uDrawableIndex);
-                }
-                else if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_TRANSMISSION)
-                {
-                    pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_OUTLINE_TRANSMISSION], uDrawableIndex);
-                }
-                else if(ptMaterial->eFlags & PL_MATERIAL_FLAG_DOUBLE_SIDED)
-                {
-                    pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_OUTLINE_DOUBLE_SIDED], uDrawableIndex);
-                }
-                else
-                {
-                    pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_OUTLINE], uDrawableIndex);  
-                }
-                pl_sb_push(ptScene->sbuVisibleDrawables, uDrawableIndex);
+                pl_sb_push(ptBins->asbuDrawables[tBucket], uDrawableIndex);
+                pl_sb_push(ptBins->sbuVisibleDrawables, uDrawableIndex);
             }
-
-            // foliage
-            else if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_FOLIAGE)
-            {
-                pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FOLIAGE], uDrawableIndex);
-                pl_sb_push(ptScene->sbuVisibleDrawables, uDrawableIndex);
-            }
-
-            // deferred objects
-            else if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_DEFERRED)
-            {
-                if(ptMaterial->eFlags & PL_MATERIAL_FLAG_DOUBLE_SIDED)
-                {
-                    pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_DEFERRED_DOUBLE_SIDED], uDrawableIndex);
-                }
-                else
-                {
-                    pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_DEFERRED], uDrawableIndex);
-                }
-                pl_sb_push(ptScene->sbuVisibleDrawables, uDrawableIndex);
-            }
-
-            // forward objects
-            else if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_FORWARD)
-            {
-                if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_HAS_ALPHA)
-                {
-                    if(ptMaterial->eFlags & PL_MATERIAL_FLAG_DOUBLE_SIDED)
-                    {
-                        pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED], uDrawableIndex);
-                    }
-                    else
-                    {
-                        pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD_TRANSPARENT], uDrawableIndex);
-                    }
-                }
-                else
-                {
-                    if(ptMaterial->eFlags & PL_MATERIAL_FLAG_DOUBLE_SIDED)
-                    {
-                        pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD_DOUBLE_SIDED], uDrawableIndex);
-                    }
-                    else
-                    {
-                        pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD], uDrawableIndex);
-                    }
-                }
-
-                pl_sb_push(ptScene->sbuVisibleDrawables, uDrawableIndex);
-            }
-
-            // transmission objects
-            else if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_TRANSMISSION)
-            {
-                pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_TRANSMISSION], uDrawableIndex);
-                pl_sb_push(ptScene->sbuVisibleDrawables, uDrawableIndex);
-            }
-            
         }
     }
     PL_PROFILE_END_SAMPLE(gptProfile, 0); // binning
@@ -3033,31 +2958,21 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         gptGfx->pop_debug_group(ptSceneCmdBuffer);
     }
 
-    plGbufferFillPassInfo tGbufferFillPassInfo1 = {
+    const plGeometryTarget tGeometryTarget = {
+        .tGBufferBG   = ptView->atDeferredBG1[uFrameIdx],
+        .tViewBG      = ptView->atViewBG[uFrameIdx],
         .uGlobalIndex = 0,
-        .tBG2         = ptView->atDeferredBG1[uFrameIdx],
-        .ptArea       = &tArea,
-        .tBucket      = PL_RENDER_BUCKET_DEFERRED,
-        .tShader      = ptScene->bWireframe ? ptScene->tGBufferFillWireframeShader : ptScene->tGBufferFillShader
+        .ptArea       = &tArea
     };
-    pl__render_view_gbuffer_fill_pass(ptScene, ptSceneCmdBuffer, &tGbufferFillPassInfo1);
+    pl__render_gbuffer_stage(ptScene, ptSceneCmdBuffer, &tGeometryTarget, ptBins);
 
-    plGbufferFillPassInfo tGbufferFillPassInfo0 = {
-        .uGlobalIndex = 0,
-        .tBG2 = ptView->atDeferredBG1[uFrameIdx],
-        .ptArea = &tArea,
-        .tBucket = PL_RENDER_BUCKET_DEFERRED_DOUBLE_SIDED,
-        .tShader = ptScene->bWireframe ? ptScene->tGBufferFillNoCullWireframeShader : ptScene->tGBufferFillNoCullShader
-    };
-    pl__render_view_gbuffer_fill_pass(ptScene, ptSceneCmdBuffer, &tGbufferFillPassInfo0);
-    
     // Finish depth/normal geometry once for the screen-space effects.
     const bool bAO = ptView->tViewData.iAOEnabled != 0;
     const bool bContactShadows = ptScene->tSceneData.tContactShadow.x > 0.0f && ptScene->tShaderDebugMode == PL_SHADER_DEBUG_MODE_NONE && ptView->tTargetSize.x > 0 && ptView->tTargetSize.y > 0;
     const bool bSSGI = pl__renderer_ssgi_enabled(ptView);
     if(bAO || bContactShadows || bSSGI)
     {
-        pl__render_view_forward_depth_normal_pass(ptView, ptSceneCmdBuffer, &tArea);
+        pl__render_view_forward_depth_normal_pass(ptView, ptSceneCmdBuffer, &tArea, ptBins);
         gptGfx->producer_barrier(ptSceneCmdBuffer, PL_PIPELINE_STAGE_ALL, PL_PIPELINE_STAGE_COMPUTE | PL_PIPELINE_STAGE_BLIT, PL_BARRIER_SCOPE_ALL);
         gptGfx->end_render_pass(ptSceneCmdBuffer);
         if(bContactShadows)
@@ -3208,7 +3123,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         .uGlobalIndex = 0,
         .iAlphaFilter = bOpaqueComposite ? 1 : 0
     };
-    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo3);
+    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo3, ptBins);
 
     plForwardPassInfo tForwardPassInfo2 = {
         .tBucket = PL_RENDER_BUCKET_OUTLINE_DOUBLE_SIDED,
@@ -3217,7 +3132,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         .uGlobalIndex = 0,
         .iAlphaFilter = bOpaqueComposite ? 1 : 0
     };
-    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo2);
+    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo2, ptBins);
 
     plForwardPassInfo tForwardPassInfo22 = {
         .tBucket = PL_RENDER_BUCKET_FOLIAGE_OUTLINE,
@@ -3226,23 +3141,9 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         .uGlobalIndex = 0,
         .iAlphaFilter = bOpaqueComposite ? 1 : 0
     };
-    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo22);
+    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo22, ptBins);
 
-    plForwardPassInfo tForwardPassInfo1 = {
-        .tBucket = PL_RENDER_BUCKET_FORWARD,
-        .tShader = ptScene->bWireframe ? ptScene->tForwardWireframeShader : ptScene->tForwardShader,
-        .ptArea = &tArea,
-        .uGlobalIndex = 0
-    };
-    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo1);
-
-    plForwardPassInfo tForwardPassInfo0 = {
-        .tBucket = PL_RENDER_BUCKET_FORWARD_DOUBLE_SIDED,
-        .tShader = ptScene->bWireframe ? ptScene->tForwardNoCullWireframeShader : ptScene->tForwardNoCullShader,
-        .ptArea = &tArea,
-        .uGlobalIndex = 0
-    };
-    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo0);
+    pl__render_forward_opaque_stage(ptScene, ptSceneCmdBuffer, &tGeometryTarget, ptBins);
 
     plForwardPassInfo tForwardPassInfo7 = {
         .tBucket = PL_RENDER_BUCKET_FOLIAGE,
@@ -3250,7 +3151,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         .ptArea = &tArea,
         .uGlobalIndex = 0
     };
-    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo7);
+    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo7, ptBins);
 
 
     // Finish opaque lighting before GI and clouds. Water and other transparency
@@ -3290,26 +3191,12 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         tForwardPassInfo3.iAlphaFilter = 2;
         tForwardPassInfo2.iAlphaFilter = 2;
         tForwardPassInfo22.iAlphaFilter = 2;
-        pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo3);
-        pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo2);
-        pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo22);
+        pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo3, ptBins);
+        pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo2, ptBins);
+        pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo22, ptBins);
     }
 
-    plForwardPassInfo tForwardPassInfo4 = {
-        .tBucket = PL_RENDER_BUCKET_FORWARD_TRANSPARENT,
-        .tShader = ptScene->bWireframe ? ptScene->tForwardWireframeTransparent : ptScene->tForwardTransparent,
-        .ptArea = &tArea,
-        .uGlobalIndex = 0
-    };
-    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo4);
-
-    plForwardPassInfo tForwardPassInfo6 = {
-        .tBucket = PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED,
-        .tShader = ptScene->bWireframe ? ptScene->tForwardNoCullWireframeTransparent : ptScene->tForwardNoCullTransparent,
-        .ptArea = &tArea,
-        .uGlobalIndex = 0
-    };
-    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo6);
+    pl__render_forward_blended_stage(ptScene, ptSceneCmdBuffer, &tGeometryTarget, ptBins);
 
     gptGfx->pop_debug_group(ptSceneCmdBuffer);
 
@@ -3380,8 +3267,8 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     gptGfx->begin_render_pass(ptSceneCmdBuffer, &tTransparentRenderInfo, NULL);
     gptGfx->set_depth_bias(ptSceneCmdBuffer, 0.0f, 0.0f, 0.0f);
     
-    if(pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_TRANSMISSION]) > 0)
-        pl__render_view_transmission_pass(ptView, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx]);
+    if(pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_TRANSMISSION]) > 0)
+        pl__render_view_transmission_pass(ptView, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], ptBins);
 
     plForwardPassInfo tForwardPassInfo5 = {
         .tBucket = PL_RENDER_BUCKET_OUTLINE_TRANSMISSION,
@@ -3389,7 +3276,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         .ptArea = &tArea,
         .uGlobalIndex = 0
     };
-    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo5);
+    pl__render_view_forward_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tForwardPassInfo5, ptBins);
     
 
     if(ptScene->bShowProbes)
@@ -3403,7 +3290,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~entity selection~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     if(ptView->tPicking.bRequestPending)
-        pl__render_view_pick_pass(ptView, ptView->atViewBG[uFrameIdx], ptSceneCmdBuffer);
+        pl__render_view_pick_pass(ptView, ptView->atViewBG[uFrameIdx], ptSceneCmdBuffer, ptBins);
 
     // finished core rendering work (mostly separating command buffers for sync purposes)
     gptGfx->end_command_recording(ptSceneCmdBuffer);
@@ -3422,7 +3309,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     //~~~~~~~~~~~~~~~~~~~~~~~~~~~jump flood outline work~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     pl__render_view_uv_pass(ptView);
-    pl__render_view_jfa_pass(ptView);
+    pl__render_view_jfa_pass(ptView, ptBins);
     pl__render_view_outline_pass(ptView);
 
     //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~post processing work~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3449,22 +3336,22 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     PL_RENDERER_STAT("renderer / views rendered", 1);
     PL_RENDERER_STAT("renderer / view pixels", (double)ptView->tTargetSize.x * ptView->tTargetSize.y);
     PL_RENDERER_STAT("renderer / view drawable candidates", uDrawableCount);
-    PL_RENDERER_STAT("renderer / view visible drawables", pl_sb_size(ptScene->sbuVisibleDrawables));
-    PL_RENDERER_STAT("renderer / view rejected drawables", uDrawableCount - pl_sb_size(ptScene->sbuVisibleDrawables));
+    PL_RENDERER_STAT("renderer / view visible drawables", pl_sb_size(ptBins->sbuVisibleDrawables));
+    PL_RENDERER_STAT("renderer / view rejected drawables", uDrawableCount - pl_sb_size(ptBins->sbuVisibleDrawables));
     double dInstances = 0.0;
     double dTriangles = 0.0;
-    for(uint32_t i = 0; i < pl_sb_size(ptScene->sbuVisibleDrawables); i++)
+    for(uint32_t i = 0; i < pl_sb_size(ptBins->sbuVisibleDrawables); i++)
     {
-        const plDrawable* ptDrawable = &ptScene->sbtDrawables[ptScene->sbuVisibleDrawables[i]];
+        const plDrawable* ptDrawable = &ptScene->sbtDrawables[ptBins->sbuVisibleDrawables[i]];
         dInstances += ptDrawable->uInstanceCount;
         dTriangles += (double)ptDrawable->uTriangleCount * ptDrawable->uInstanceCount;
     }
     // Geometry counted once per view, excluding shadow/probe/depth redraws.
     PL_RENDERER_STAT("renderer / view visible instances", dInstances);
     PL_RENDERER_STAT("renderer / view visible triangles", dTriangles);
-    PL_RENDERER_STAT("renderer / view transmission drawables", pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_TRANSMISSION]) + pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_OUTLINE_TRANSMISSION]));
-    PL_RENDERER_STAT("renderer / view foliage drawables", pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FOLIAGE]) + pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FOLIAGE_OUTLINE]));
-    PL_RENDERER_STAT("renderer / view blended drawables", pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD_TRANSPARENT]) + pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED]));
+    PL_RENDERER_STAT("renderer / view transmission drawables", pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_TRANSMISSION]) + pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_OUTLINE_TRANSMISSION]));
+    PL_RENDERER_STAT("renderer / view foliage drawables", pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_FOLIAGE]) + pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_FOLIAGE_OUTLINE]));
+    PL_RENDERER_STAT("renderer / view blended drawables", pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_FORWARD_TRANSPARENT]) + pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED]));
 
     // update stats
     static double* pdVisibleOpaqueObjects = NULL;
@@ -3475,7 +3362,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     
     for(uint32_t i = 0; i < PL_RENDER_BUCKET_COUNT; i++)
     {
-        *gptData->pdDrawCalls += (double)pl_sb_size(ptScene->asbuRenderBuckets[i]);
+        *gptData->pdDrawCalls += (double)pl_sb_size(ptBins->asbuDrawables[i]);
     }
 
     if(!pdVisibleOpaqueObjects)
@@ -3484,9 +3371,9 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         pdVisibleTransparentObjects = gptStats->get_counter("visible forward objects");
     }
 
-    const uint32_t uDeferred = pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_DEFERRED]) + pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_DEFERRED_DOUBLE_SIDED]);
+    const uint32_t uDeferred = pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_DEFERRED]) + pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_DEFERRED_DOUBLE_SIDED]);
     *pdVisibleOpaqueObjects += (double)uDeferred;
-    *pdVisibleTransparentObjects += (double)(pl_sb_size(ptScene->sbuVisibleDrawables) - uDeferred);
+    *pdVisibleTransparentObjects += (double)(pl_sb_size(ptBins->sbuVisibleDrawables) - uDeferred);
 
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }

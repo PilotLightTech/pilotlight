@@ -19,6 +19,7 @@ Index of this file:
 // [SECTION] drawable slots & geometry uploads
 // [SECTION] bindless texture indices
 // [SECTION] probe visibility, SH projection & reflection filtering
+// [SECTION] drawable classification & render bins
 // [SECTION] shared geometry & lighting passes
 // [SECTION] view debug geometry
 // [SECTION] picking & outline passes
@@ -3782,20 +3783,60 @@ pl__renderer_probe_create_environment_map(plScene* ptScene, plEnvironmentProbeDa
 }
 
 //-----------------------------------------------------------------------------
+// [SECTION] drawable classification & render bins
+//-----------------------------------------------------------------------------
+
+static plRenderBucket
+pl__renderer_classify_drawable(const plDrawable* ptDrawable, const plMaterial* ptMaterial, bool bOutline, bool bProbe)
+{
+    // prepare_scene derives path flags from the material. Here we select one bucket,
+    // preserving outline priority for views and the water fallback used by captures.
+    const bool bDoubleSided = (ptMaterial->eFlags & PL_MATERIAL_FLAG_DOUBLE_SIDED) != 0;
+    if(bOutline && !bProbe)
+    {
+        if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_FOLIAGE)
+            return PL_RENDER_BUCKET_FOLIAGE_OUTLINE;
+        if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_TRANSMISSION)
+            return PL_RENDER_BUCKET_OUTLINE_TRANSMISSION;
+        return bDoubleSided ? PL_RENDER_BUCKET_OUTLINE_DOUBLE_SIDED : PL_RENDER_BUCKET_OUTLINE;
+    }
+
+    if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_FOLIAGE)
+        return PL_RENDER_BUCKET_FOLIAGE;
+    if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_DEFERRED)
+        return bDoubleSided ? PL_RENDER_BUCKET_DEFERRED_DOUBLE_SIDED : PL_RENDER_BUCKET_DEFERRED;
+    if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_FORWARD)
+    {
+        // HAS_ALPHA includes MASK as well as BLEND; retain the existing routing.
+        if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_HAS_ALPHA)
+            return bDoubleSided ? PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED : PL_RENDER_BUCKET_FORWARD_TRANSPARENT;
+        return bDoubleSided ? PL_RENDER_BUCKET_FORWARD_DOUBLE_SIDED : PL_RENDER_BUCKET_FORWARD;
+    }
+
+    // Captures have no screen-space transmission snapshot; water uses its tinted,
+    // reflective forward fallback. Keep this before the generic transmission case.
+    if(bProbe && ptMaterial->eMaterialModel == PL_MATERIAL_MODEL_WATER)
+        return PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED;
+    if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_TRANSMISSION)
+        return PL_RENDER_BUCKET_TRANSMISSION;
+
+    return PL_RENDER_BUCKET_COUNT; // no matching route; do not append to any list
+}
+
+static void
+pl__renderer_reset_render_bins(plRenderBins* ptBins)
+{
+    pl_sb_reset(ptBins->sbuVisibleDrawables);
+    for(uint32_t i = 0; i < PL_RENDER_BUCKET_COUNT; i++)
+        pl_sb_reset(ptBins->asbuDrawables[i]);
+}
+
+//-----------------------------------------------------------------------------
 // [SECTION] shared geometry & lighting passes
 //-----------------------------------------------------------------------------
 
-typedef struct _plGbufferFillPassInfo
-{
-    plRenderBucket    tBucket;
-    plShaderHandle    tShader;
-    uint32_t          uGlobalIndex;
-    plBindGroupHandle tBG2;
-    plDrawArea*       ptArea;
-} plGbufferFillPassInfo;
-
 static void
-pl__render_view_gbuffer_fill_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, plGbufferFillPassInfo* ptInfo)
+pl__render_view_gbuffer_fill_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, plGbufferFillPassInfo* ptInfo, const plRenderBins* ptBins)
 {
     // for convenience
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
@@ -3806,12 +3847,12 @@ pl__render_view_gbuffer_fill_pass(plScene* ptScene, plCommandBuffer* ptCommandBu
     gptGfx->push_debug_group(ptCommandBuffer, "G-Buffer Fill", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
     gptGfx->set_depth_bias(ptCommandBuffer, 0.0f, 0.0f, 0.0f);
 
-    const uint32_t uVisibleDeferredDoubleSidedDrawCount = pl_sb_size(ptScene->asbuRenderBuckets[ptInfo->tBucket]);
+    const uint32_t uVisibleDeferredDoubleSidedDrawCount = pl_sb_size(ptBins->asbuDrawables[ptInfo->tBucket]);
     gptGfx->reset_draw_stream(ptStream, uVisibleDeferredDoubleSidedDrawCount);
 
     for(uint32_t i = 0; i < uVisibleDeferredDoubleSidedDrawCount; i++)
     {
-        plDrawable* ptDrawable = &ptScene->sbtDrawables[ptScene->asbuRenderBuckets[ptInfo->tBucket][i]];
+        plDrawable* ptDrawable = &ptScene->sbtDrawables[ptBins->asbuDrawables[ptInfo->tBucket][i]];
         plDynamicBinding tDynamicBinding = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynData));
         plGpuDynData* ptDynamicData = (plGpuDynData*)tDynamicBinding.pcData;
         ptDynamicData->iDataOffset = ptDrawable->uDataOffset;
@@ -3847,15 +3888,6 @@ pl__render_view_gbuffer_fill_pass(plScene* ptScene, plCommandBuffer* ptCommandBu
     gptGfx->draw_stream(ptCommandBuffer, 1, ptInfo->ptArea);
     gptGfx->pop_debug_group(ptCommandBuffer);
 }
-
-typedef struct _plDeferredLightingPassInfo
-{
-    uint32_t uGlobalIndex;
-    uint32_t uProbe;
-    plBindGroupHandle tBG2;
-    bool bProbe;
-    plDrawArea* ptArea;
-} plDeferredLightingPassInfo;
 
 static void
 pl__render_view_deferred_lighting_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, plBindGroupHandle tViewBG, plDeferredLightingPassInfo* ptInfo)
@@ -4183,21 +4215,21 @@ pl__render_view_skybox_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, 
 }
 
 static void
-pl__render_view_forward_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, plBindGroupHandle tViewBG, plForwardPassInfo* ptInfo)
+pl__render_view_forward_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, plBindGroupHandle tViewBG, plForwardPassInfo* ptInfo, const plRenderBins* ptBins)
 {
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
     plDevice*      ptDevice  = gptData->ptDevice;
     plDrawStream*  ptStream  = &gptData->tDrawStream;
 
-    const uint32_t uVisibleForwardDoubleSidedDrawCount = pl_sb_size(ptScene->asbuRenderBuckets[ptInfo->tBucket]);
+    const uint32_t uVisibleForwardDoubleSidedDrawCount = pl_sb_size(ptBins->asbuDrawables[ptInfo->tBucket]);
     gptGfx->reset_draw_stream(ptStream, uVisibleForwardDoubleSidedDrawCount);
 
     for(uint32_t i = 0; i < uVisibleForwardDoubleSidedDrawCount; i++)
     {
-        plDrawable* ptDrawable = &ptScene->sbtDrawables[ptScene->asbuRenderBuckets[ptInfo->tBucket][i]];
+        plDrawable* ptDrawable = &ptScene->sbtDrawables[ptBins->asbuDrawables[ptInfo->tBucket][i]];
         if(ptInfo->iAlphaFilter != 0)
         {
-            plDrawableResources* ptResources = &ptScene->sbtDrawableResources[ptScene->asbuRenderBuckets[ptInfo->tBucket][i]];
+            plDrawableResources* ptResources = &ptScene->sbtDrawableResources[ptBins->asbuDrawables[ptInfo->tBucket][i]];
             plObjectComponent* ptObject = gptEcs->get_component(ptScene->ptComponentLibrary, gptData->tObjectComponentType, ptResources->tEntity);
             plMesh* ptMesh = gptAsset->get_data(ptObject->tMesh);
             plAssetHandle tMaterial = ptObject->atMaterialOverrides ? ptObject->atMaterialOverrides[ptResources->uSubmeshIndex - ptObject->uFirstSubmesh] : ptMesh->atSubmeshes[ptResources->uSubmeshIndex].tMaterial;
@@ -4246,6 +4278,84 @@ pl__render_view_forward_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer,
     gptGfx->draw_stream(ptCommandBuffer, 1, ptInfo->ptArea);
 }
 
+static void
+pl__render_gbuffer_stage(plScene* ptScene, plCommandBuffer* ptCmd, const plGeometryTarget* ptTarget, const plRenderBins* ptBins)
+{
+    plShaderHandle tShader = ptScene->bWireframe ? ptScene->tGBufferFillWireframeShader : ptScene->tGBufferFillShader;
+    if(ptTarget->bProbe && ptTarget->bVisibility)
+        tShader = ptScene->tGBufferFillNoCullShader;
+
+    plGbufferFillPassInfo tInfo = {
+        .uGlobalIndex = ptTarget->uGlobalIndex,
+        .tBG2         = ptTarget->tGBufferBG,
+        .ptArea       = ptTarget->ptArea,
+        .tBucket      = PL_RENDER_BUCKET_DEFERRED,
+        .tShader      = tShader
+    };
+    pl__render_view_gbuffer_fill_pass(ptScene, ptCmd, &tInfo, ptBins);
+
+    // Retain the double-sided bucket's wireframe behavior even for visibility captures.
+    tInfo.tBucket = PL_RENDER_BUCKET_DEFERRED_DOUBLE_SIDED;
+    tInfo.tShader = ptScene->bWireframe ? ptScene->tGBufferFillNoCullWireframeShader : ptScene->tGBufferFillNoCullShader;
+    pl__render_view_gbuffer_fill_pass(ptScene, ptCmd, &tInfo, ptBins);
+}
+
+static void
+pl__render_forward_opaque_stage(plScene* ptScene, plCommandBuffer* ptCmd, const plGeometryTarget* ptTarget, const plRenderBins* ptBins)
+{
+    plShaderHandle tShader = ptScene->tForwardShader;
+    plShaderHandle tDoubleSidedShader = ptScene->tForwardNoCullShader;
+    if(ptTarget->bProbe)
+    {
+        // Captures use solid forward shaders even when the editor view is wireframe.
+        if(ptTarget->bVisibility)
+            tShader = ptScene->tForwardNoCullShader;
+    }
+    else if(ptScene->bWireframe)
+    {
+        tShader = ptScene->tForwardWireframeShader;
+        tDoubleSidedShader = ptScene->tForwardNoCullWireframeShader;
+    }
+
+    plForwardPassInfo tInfo = {
+        .tBucket      = PL_RENDER_BUCKET_FORWARD,
+        .tShader      = tShader,
+        .ptArea       = ptTarget->ptArea,
+        .uGlobalIndex = ptTarget->uGlobalIndex,
+        .bProbe       = ptTarget->bProbe
+    };
+    pl__render_view_forward_pass(ptScene, ptCmd, ptTarget->tViewBG, &tInfo, ptBins);
+
+    tInfo.tBucket = PL_RENDER_BUCKET_FORWARD_DOUBLE_SIDED;
+    tInfo.tShader = tDoubleSidedShader;
+    pl__render_view_forward_pass(ptScene, ptCmd, ptTarget->tViewBG, &tInfo, ptBins);
+}
+
+static void
+pl__render_forward_blended_stage(plScene* ptScene, plCommandBuffer* ptCmd, const plGeometryTarget* ptTarget, const plRenderBins* ptBins)
+{
+    plShaderHandle tShader = ptScene->tForwardTransparent;
+    plShaderHandle tDoubleSidedShader = ptScene->tForwardNoCullTransparent;
+    if(!ptTarget->bProbe && ptScene->bWireframe)
+    {
+        tShader = ptScene->tForwardWireframeTransparent;
+        tDoubleSidedShader = ptScene->tForwardNoCullWireframeTransparent;
+    }
+
+    plForwardPassInfo tInfo = {
+        .tBucket      = PL_RENDER_BUCKET_FORWARD_TRANSPARENT,
+        .tShader      = tShader,
+        .ptArea       = ptTarget->ptArea,
+        .uGlobalIndex = ptTarget->uGlobalIndex,
+        .bProbe       = ptTarget->bProbe
+    };
+    pl__render_view_forward_pass(ptScene, ptCmd, ptTarget->tViewBG, &tInfo, ptBins);
+
+    tInfo.tBucket = PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED;
+    tInfo.tShader = tDoubleSidedShader;
+    pl__render_view_forward_pass(ptScene, ptCmd, ptTarget->tViewBG, &tInfo, ptBins);
+}
+
 static plCommandBuffer*
 pl__render_view_full_screen_blit(plView* ptView)
 {
@@ -4282,7 +4392,7 @@ pl__render_view_full_screen_blit(plView* ptView)
 }
 
 static void
-pl__render_view_transmission_pass(plView* ptView, plCommandBuffer* ptCommandBuffer, plBindGroupHandle tViewBG)
+pl__render_view_transmission_pass(plView* ptView, plCommandBuffer* ptCommandBuffer, plBindGroupHandle tViewBG, const plRenderBins* ptBins)
 {
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
     plDevice*      ptDevice  = gptData->ptDevice;
@@ -4315,15 +4425,15 @@ pl__render_view_transmission_pass(plView* ptView, plCommandBuffer* ptCommandBuff
 
     plShaderHandle tTransmissionShader = ptScene->bWireframe ? ptScene->tTransmissionWireframeShader : ptScene->tTransmissionShader;
 
-    const uint32_t uVisibleTransmissionDrawCount = pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_TRANSMISSION]);
+    const uint32_t uVisibleTransmissionDrawCount = pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_TRANSMISSION]);
     gptGfx->reset_draw_stream(ptStream, uVisibleTransmissionDrawCount);
     for(uint32_t i = 0; i < uVisibleTransmissionDrawCount; i++)
     {
-        plDrawable* ptDrawable = &ptScene->sbtDrawables[ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_TRANSMISSION][i]];
+        plDrawable* ptDrawable = &ptScene->sbtDrawables[ptBins->asbuDrawables[PL_RENDER_BUCKET_TRANSMISSION][i]];
         plShaderHandle tDrawShader = tTransmissionShader;
         if(ptScene->tShaderDebugMode == PL_SHADER_DEBUG_MODE_NONE)
         {
-            plDrawableResources* ptResources = &ptScene->sbtDrawableResources[ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_TRANSMISSION][i]];
+            plDrawableResources* ptResources = &ptScene->sbtDrawableResources[ptBins->asbuDrawables[PL_RENDER_BUCKET_TRANSMISSION][i]];
             plObjectComponent* ptObject = gptEcs->get_component(ptScene->ptComponentLibrary, gptData->tObjectComponentType, ptResources->tEntity);
             plMesh* ptMesh = gptAsset->get_data(ptObject->tMesh);
             plAssetHandle tMaterial = ptObject->atMaterialOverrides ? ptObject->atMaterialOverrides[ptResources->uSubmeshIndex - ptObject->uFirstSubmesh] : ptMesh->atSubmeshes[ptResources->uSubmeshIndex].tMaterial;
@@ -4642,7 +4752,7 @@ pl__renderer_pick_bounds_visible(const plAABB* ptBounds, const plMat4* ptViewPro
 }
 
 static void
-pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBuffer* ptSceneCmdBuffer)
+pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBuffer* ptSceneCmdBuffer, const plRenderBins* ptBins)
 {
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, "Picking Submission");
 
@@ -4747,13 +4857,13 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
         2.0f * ((float)iPickX + 2.0f) / tDimensions.x - 1.0f,
         2.0f * ((float)iPickY + 2.0f) / tDimensions.y - 1.0f
     };
-    const uint32_t uVisibleDrawCount = pl_sb_size(ptScene->sbuVisibleDrawables);
+    const uint32_t uVisibleDrawCount = pl_sb_size(ptBins->sbuVisibleDrawables);
 
     
     for(uint32_t i = 0; i < uVisibleDrawCount; i++)
     {
-        plDrawable* ptDrawable = &ptScene->sbtDrawables[ptScene->sbuVisibleDrawables[i]];
-        plDrawableResources* ptDrawableResources = &ptScene->sbtDrawableResources[ptScene->sbuVisibleDrawables[i]];
+        plDrawable* ptDrawable = &ptScene->sbtDrawables[ptBins->sbuVisibleDrawables[i]];
+        plDrawableResources* ptDrawableResources = &ptScene->sbtDrawableResources[ptBins->sbuVisibleDrawables[i]];
 
         plObjectComponent* ptObject = gptEcs->get_component(ptScene->ptComponentLibrary, gptData->tObjectComponentType, ptDrawableResources->tEntity);
         // A missed base object must not suppress its individually positioned instances.
@@ -4913,7 +5023,7 @@ pl__render_view_uv_pass(plView* ptView)
 }
 
 static void
-pl__render_view_jfa_pass(plView* ptView)
+pl__render_view_jfa_pass(plView* ptView, const plRenderBins* ptBins)
 {
     // for convenience
     plCommandPool* ptCmdPool = gptStarter->get_current_command_pool();
@@ -4938,8 +5048,7 @@ pl__render_view_jfa_pass(plView* ptView)
     }
 
     float fJumpDistance = (float)uHalfWidth;
-    if(pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_OUTLINE]) + pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_OUTLINE_DOUBLE_SIDED]) +
-       pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FOLIAGE_OUTLINE]) + pl_sb_size(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_OUTLINE_TRANSMISSION]) == 0)
+    if(pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_OUTLINE]) + pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_OUTLINE_DOUBLE_SIDED]) + pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_FOLIAGE_OUTLINE]) + pl_sb_size(ptBins->asbuDrawables[PL_RENDER_BUCKET_OUTLINE_TRANSMISSION]) == 0)
     {
         uJumpSteps = 1;
     }
@@ -5129,7 +5238,7 @@ pl__render_view_outline_pass(plView* ptView)
 
 // Extend the existing depth/normal buffer with opaque forward surfaces before screen-space effects.
 static void
-pl__render_view_forward_depth_normal_pass(plView* ptView, plCommandBuffer* ptCmd, plDrawArea* ptArea)
+pl__render_view_forward_depth_normal_pass(plView* ptView, plCommandBuffer* ptCmd, plDrawArea* ptArea, const plRenderBins* ptBins)
 {
     plScene* ptScene = ptView->ptParentScene;
     const plRenderBucket atBuckets[] = {
@@ -5143,7 +5252,7 @@ pl__render_view_forward_depth_normal_pass(plView* ptView, plCommandBuffer* ptCmd
     gptGfx->push_debug_group(ptCmd, "Forward Depth/Normals", (plVec4){0.2f, 0.3f, 0.4f, 1.0f});
     for(uint32_t i = 0; i < 6; i++)
     {
-        if(pl_sb_size(ptScene->asbuRenderBuckets[atBuckets[i]]) == 0)
+        if(pl_sb_size(ptBins->asbuDrawables[atBuckets[i]]) == 0)
             continue;
 
         const int iFoliage = i >= 4;
@@ -5163,7 +5272,7 @@ pl__render_view_forward_depth_normal_pass(plView* ptView, plCommandBuffer* ptCmd
             .tShader = gptShaderLibrary->get_shader(ptScene->ptShaderLibrary, "ao_forward", &tVariant),
             .ptArea = ptArea
         };
-        pl__render_view_forward_pass(ptScene, ptCmd, ptView->atViewBG[gptGfx->get_current_frame_index()], &tInfo);
+        pl__render_view_forward_pass(ptScene, ptCmd, ptView->atViewBG[gptGfx->get_current_frame_index()], &tInfo, ptBins);
     }
     gptGfx->pop_debug_group(ptCmd);
 }
@@ -6834,10 +6943,9 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
         gptJob->dispatch_batch(uDrawableCount, 0, tJobDesc, &ptCullCounter);
         gptJob->wait_for_counter(ptCullCounter);
 
-        for(uint32_t i = 0; i < PL_RENDER_BUCKET_COUNT; i++)
-        {
-            pl_sb_reset(ptScene->asbuRenderBuckets[i]);
-        }
+        // The prior face is fully recorded before these scene-owned bins are reused.
+        plRenderBins* ptBins = &ptScene->tRenderBins;
+        pl__renderer_reset_render_bins(ptBins);
 
         for(uint32_t i = 0; i < uDrawableCount; i++)
         {
@@ -6852,86 +6960,22 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
                 plMaterial*                  ptMaterial          = gptAsset->get_data(ptObject->atMaterialOverrides ? ptObject->atMaterialOverrides[ptDrawableResources->uSubmeshIndex - ptObject->uFirstSubmesh] : ptMesh->tMaterial);
                 
 
-                if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_FOLIAGE)
-                {
-                    pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FOLIAGE], uDrawableIndex);
-                }
-
-                // deferred objects
-                else if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_DEFERRED)
-                {
-                    if(ptMaterial->eFlags & PL_MATERIAL_FLAG_DOUBLE_SIDED)
-                    {
-                        pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_DEFERRED_DOUBLE_SIDED], uDrawableIndex);
-                    }
-                    else
-                    {
-                        pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_DEFERRED], uDrawableIndex);
-                    }
-                }
-
-                // forward objects
-                else if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_FORWARD)
-                {
-                    if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_HAS_ALPHA)
-                    {
-                        if(ptMaterial->eFlags & PL_MATERIAL_FLAG_DOUBLE_SIDED)
-                        {
-                            pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED], uDrawableIndex);
-                        }
-                        else
-                        {
-                            pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD_TRANSPARENT], uDrawableIndex);
-                        }
-                    }
-                    else
-                    {
-                        if(ptMaterial->eFlags & PL_MATERIAL_FLAG_DOUBLE_SIDED)
-                        {
-                            pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD_DOUBLE_SIDED], uDrawableIndex);
-                        }
-                        else
-                        {
-                            pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD], uDrawableIndex);
-                        }
-                    }
-                }
-
-                // Probes have no screen-space transmission snapshot. Render
-                // water with its ordinary tinted, reflective fallback.
-                else if(ptMaterial->eMaterialModel == PL_MATERIAL_MODEL_WATER)
-                {
-                    pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED], uDrawableIndex);
-                }
-
-                // transmission objects
-                else if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_PATH_TRANSMISSION)
-                {
-                    pl_sb_push(ptScene->asbuRenderBuckets[PL_RENDER_BUCKET_TRANSMISSION], uDrawableIndex);
-                }
+                const plRenderBucket tBucket = pl__renderer_classify_drawable(ptDrawable, ptMaterial, false, true);
+                if(tBucket != PL_RENDER_BUCKET_COUNT)
+                    pl_sb_push(ptBins->asbuDrawables[tBucket], uDrawableIndex);
             }
         }
 
-        //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~update bind groups~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-        // Visibility must see both sides of walls, including probes inside closed geometry.
-        plGbufferFillPassInfo tGbufferFillPassInfo1 = {
+        // Record mesh G-buffer buckets before capture terrain.
+        const plGeometryTarget tGeometryTarget = {
+            .tGBufferBG   = ptProbe->tGBufferBG,
+            .tViewBG      = ptProbe->tViewBG,
             .uGlobalIndex = uFace,
-            .tBG2 = ptProbe->tGBufferBG,
-            .ptArea = &tArea,
-            .tBucket = PL_RENDER_BUCKET_DEFERRED,
-            .tShader = ptProbe->bVisibility ? ptScene->tGBufferFillNoCullShader : ptScene->bWireframe ? ptScene->tGBufferFillWireframeShader : ptScene->tGBufferFillShader
+            .ptArea       = &tArea,
+            .bProbe       = true,
+            .bVisibility  = ptProbe->bVisibility
         };
-        pl__render_view_gbuffer_fill_pass(ptScene, ptCmdBuffer, &tGbufferFillPassInfo1);
-
-        plGbufferFillPassInfo tGbufferFillPassInfo0 = {
-            .uGlobalIndex = uFace,
-            .tBG2 = ptProbe->tGBufferBG,
-            .ptArea = &tArea,
-            .tBucket = PL_RENDER_BUCKET_DEFERRED_DOUBLE_SIDED,
-            .tShader = ptScene->bWireframe ? ptScene->tGBufferFillNoCullWireframeShader : ptScene->tGBufferFillNoCullShader
-        };
-        pl__render_view_gbuffer_fill_pass(ptScene, ptCmdBuffer, &tGbufferFillPassInfo0);
+        pl__render_gbuffer_stage(ptScene, ptCmdBuffer, &tGeometryTarget, ptBins);
 
         if(ptScene->ptTerrain)
         {
@@ -7056,41 +7100,8 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
             }
         }
 
-        plForwardPassInfo tForwardPassInfo1 = {
-            .tBucket = PL_RENDER_BUCKET_FORWARD,
-            .tShader = ptProbe->bVisibility ? ptScene->tForwardNoCullShader : ptScene->tForwardShader,
-            .ptArea = &tArea,
-            .uGlobalIndex = uFace,
-            .bProbe = true
-        };
-        pl__render_view_forward_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tForwardPassInfo1);
-
-        plForwardPassInfo tForwardPassInfo0 = {
-            .tBucket = PL_RENDER_BUCKET_FORWARD_DOUBLE_SIDED,
-            .tShader = ptScene->tForwardNoCullShader,
-            .ptArea = &tArea,
-            .uGlobalIndex = uFace,
-            .bProbe = true
-        };
-        pl__render_view_forward_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tForwardPassInfo0);
-
-        plForwardPassInfo tForwardPassInfo2 = {
-            .tBucket = PL_RENDER_BUCKET_FORWARD_TRANSPARENT,
-            .tShader = ptScene->tForwardTransparent,
-            .ptArea = &tArea,
-            .uGlobalIndex = uFace,
-            .bProbe = true
-        };
-        pl__render_view_forward_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tForwardPassInfo2);
-
-        plForwardPassInfo tForwardPassInfo3 = {
-            .tBucket = PL_RENDER_BUCKET_FORWARD_TRANSPARENT_DOUBLE_SIDED,
-            .tShader = ptScene->tForwardNoCullTransparent,
-            .ptArea = &tArea,
-            .uGlobalIndex = uFace,
-            .bProbe = true
-        };
-        pl__render_view_forward_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tForwardPassInfo3);
+        pl__render_forward_opaque_stage(ptScene, ptCmdBuffer, &tGeometryTarget, ptBins);
+        pl__render_forward_blended_stage(ptScene, ptCmdBuffer, &tGeometryTarget, ptBins);
 
         plForwardPassInfo tForwardPassInfo4 = {
             .tBucket = PL_RENDER_BUCKET_TRANSMISSION,
@@ -7099,7 +7110,7 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
             .uGlobalIndex = uFace,
             .bProbe = true
         };
-        pl__render_view_forward_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tForwardPassInfo4);
+        pl__render_view_forward_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tForwardPassInfo4, ptBins);
 
         plForwardPassInfo tForwardPassInfo7 = {
             .tBucket = PL_RENDER_BUCKET_FOLIAGE,
@@ -7108,7 +7119,7 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
             .uGlobalIndex = uFace,
             .bProbe = true
         };
-        pl__render_view_forward_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tForwardPassInfo7);
+        pl__render_view_forward_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tForwardPassInfo7, ptBins);
 
         gptGfx->end_render_pass(ptCmdBuffer);
         if((ptProbeComp->tFlags & PL_PROBE_FLAGS_INCLUDE_SKY) && ptEnvironment->eMode == PL_RENDERER_SKY_MODE_REALISTIC)
