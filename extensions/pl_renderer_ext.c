@@ -796,8 +796,8 @@ pl_renderer_destroy_view(plView* ptView)
         gptStarter->return_staging_buffer(&ptView->atDLightShadowDataBuffer[i]);
         gptStarter->return_staging_buffer(&ptView->atViewBuffers[i]);
         gptGfx->queue_buffer_for_deletion(gptData->ptDevice, ptView->atClusterBuffers[i]);
-        gptStarter->return_readback_buffer(&ptView->atPickBuffer[i]);
-        gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->atPickBindGroup[i]);
+        gptStarter->return_readback_buffer(&ptView->tPicking.atReadbackBuffers[i]);
+        gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tPicking.atBindGroups[i]);
         gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->atDeferredBG1[i]);
         gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->atViewBG[i]);
     }
@@ -1315,8 +1315,8 @@ pl_renderer_create_view(plScene* ptScene, const plViewDesc* ptDesc)
     ptView->tViewData.tViewportSize.xy = (plVec2){(float)ptDesc->uWidth, (float)ptDesc->uHeight};
 
     // picking defaults
-    ptView->tHoveredEntity.uData = 0;
-    ptView->bRequestHoverCheck = false;
+    ptView->tPicking.tHoveredEntity.uData = 0;
+    ptView->tPicking.bRequestPending = false;
 
     pl__renderer_view_create_textures(ptView);
     pl__renderer_view_create_buffers(ptView);
@@ -1412,18 +1412,18 @@ pl_renderer_editor_reload_scene_shaders(plScene* ptScene)
 void
 pl_renderer_editor_update_hovered_entity(plView* ptView, plVec2 tOffset, plVec2 tWindowScale)
 {
-    ptView->bRequestHoverCheck = true;
-    ptView->tHoverOffset = tOffset;
-    ptView->tHoverWindowRatio = tWindowScale;
+    ptView->tPicking.bRequestPending = true;
+    ptView->tPicking.tOffset = tOffset;
+    ptView->tPicking.tWindowScale = tWindowScale;
 }
 
 bool
 pl_renderer_editor_get_hovered_entity(plView* ptView, plEntity* ptEntityOut)
 {
     if(ptEntityOut)
-        *ptEntityOut = ptView->tHoveredEntity;
-    bool bNewValue = ptView->abHoverResultReady[gptGfx->get_current_frame_index()];
-    ptView->abHoverResultReady[gptGfx->get_current_frame_index()] = false;
+        *ptEntityOut = ptView->tPicking.tHoveredEntity;
+    bool bNewValue = ptView->tPicking.abResultReady[gptGfx->get_current_frame_index()];
+    ptView->tPicking.abResultReady[gptGfx->get_current_frame_index()] = false;
     return bNewValue;
 }
 
@@ -3357,7 +3357,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
 
     //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~entity selection~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    if(ptView->bRequestHoverCheck)
+    if(ptView->tPicking.bRequestPending)
         pl__render_view_pick_pass(ptView, ptView->atViewBG[uFrameIdx], ptSceneCmdBuffer);
 
     // finished core rendering work (mostly separating command buffers for sync purposes)
@@ -3984,17 +3984,17 @@ pl_renderer_begin_frame(void)
             }
 
             // this frame slot's pick pass has finished on the GPU; read its result
-            if(ptView->abHoverResultProcessing[uFrameIdx])
+            if(ptView->tPicking.abReadbackPending[uFrameIdx])
             {
                 PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, "Picking Retrieval");
                 
-                plBuffer* ptPickBuffer = gptGfx->get_buffer(ptDevice, ptView->atPickBuffer[uFrameIdx]);
+                plBuffer* ptPickBuffer = gptGfx->get_buffer(ptDevice, ptView->tPicking.atReadbackBuffers[uFrameIdx]);
                 const uint32_t uNewID = *(uint32_t*)ptPickBuffer->tMemoryAllocation.pHostMapped;
                 plEntity tNewEntity = gptEcs->get_current_entity(ptScene->ptComponentLibrary, (plEntity){.uIndex = uNewID});
-                ptView->tHoveredEntity = tNewEntity;
+                ptView->tPicking.tHoveredEntity = tNewEntity;
 
-                ptView->abHoverResultProcessing[uFrameIdx] = false;
-                ptView->abHoverResultReady[uFrameIdx] = true;
+                ptView->tPicking.abReadbackPending[uFrameIdx] = false;
+                ptView->tPicking.abResultReady[uFrameIdx] = true;
                 memset(ptPickBuffer->tMemoryAllocation.pHostMapped, 0, sizeof(uint32_t) * 2);
         
                 PL_PROFILE_END_SAMPLE(gptProfile, 0);

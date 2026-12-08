@@ -4655,8 +4655,8 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
     const plVec2 tDimensions = ptView->tTargetSize;
 
     plVec2 tMousePos = gptIOI->get_mouse_pos();
-    tMousePos = pl_sub_vec2(tMousePos, ptView->tHoverOffset);
-    tMousePos = pl_div_vec2(tMousePos, ptView->tHoverWindowRatio);
+    tMousePos = pl_sub_vec2(tMousePos, ptView->tPicking.tOffset);
+    tMousePos = pl_div_vec2(tMousePos, ptView->tPicking.tWindowScale);
 
     // Only the fragment under the mouse can report a hit (see pl_picking.frag),
     // so rasterize just that pixel. Clamped so the scissor stays inside the
@@ -4692,9 +4692,9 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
     plShaderHandle tPickShader = gptShaderLibrary->get_shader(ptScene->ptShaderLibrary, "picking", &tPickingVariant);
 
 
-    ptView->abHoverResultProcessing[uFrameIdx] = true;
-    ptView->abHoverResultReady[uFrameIdx] = false;
-    ptView->bRequestHoverCheck = false;
+    ptView->tPicking.abReadbackPending[uFrameIdx] = true;
+    ptView->tPicking.abResultReady[uFrameIdx] = false;
+    ptView->tPicking.bRequestPending = false;
 
     plRenderInfo tPickRenderInfo = {
         .tRenderArea = {
@@ -4737,7 +4737,7 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
     gptGfx->set_scissor_region(ptSceneCmdBuffer, tArea.atScissors);
     gptGfx->set_viewport(ptSceneCmdBuffer, tArea.atViewports);
 
-    plBindGroupHandle atBindGroups[2] = {tViewBG, ptView->atPickBindGroup[uFrameIdx]};
+    plBindGroupHandle atBindGroups[2] = {tViewBG, ptView->tPicking.atBindGroups[uFrameIdx]};
     gptGfx->bind_graphics_bind_groups(ptSceneCmdBuffer, tPickShader, 0, 2, atBindGroups, 0, NULL);
 
     // Expand by one pixel for conservative rasterization/rounding at box edges.
@@ -9846,7 +9846,7 @@ pl__renderer_view_create_buffers(plView* ptView)
         gptStarter->get_staging_buffer(4096, &ptView->atDShadowCameraBuffers[i], "directional shadow camera buffer");
         gptStarter->get_staging_buffer(PL_MAX_LIGHTS * sizeof(plGpuDirectionLightShadow), &ptView->atDLightShadowDataBuffer[i], "directional shadow buffer");
         gptStarter->get_staging_buffer(sizeof(plGpuViewData), &ptView->atViewBuffers[i], "view buffer");
-        gptStarter->get_readback_buffer(sizeof(uint32_t) * 2, &ptView->atPickBuffer[i], "pick buffer");
+        gptStarter->get_readback_buffer(sizeof(uint32_t) * 2, &ptView->tPicking.atReadbackBuffers[i], "pick buffer");
         gptStarter->create_buffer(&tClusterDesc, NULL, &ptView->atClusterBuffers[i]);
     }
 }
@@ -9942,7 +9942,7 @@ pl__renderer_view_create_bindgroups(plView* ptView)
     {
         ptView->atDShadowBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tGlobalBGDesc);
         ptView->atSunCSMBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tGlobalBGDesc);
-        ptView->atPickBindGroup[i] = gptGfx->create_bind_group(gptData->ptDevice, &tPickBindGroupDesc);
+        ptView->tPicking.atBindGroups[i] = gptGfx->create_bind_group(gptData->ptDevice, &tPickBindGroupDesc);
         ptView->atDeferredBG1[i] = gptGfx->create_bind_group(gptData->ptDevice, &tDeferredBG1Desc);
         ptView->atViewBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tViewBGDesc);
         ptView->tAtmosphere.atSkyViewLutBG[i] = gptGfx->create_bind_group(gptData->ptDevice, &tSkyLutBG2Desc);
@@ -10135,10 +10135,10 @@ pl__renderer_view_update_bindgroups(plView* ptView)
 
         const plBindGroupUpdateData tPickBGData = {
             .atBufferBindings = {
-                { .uSlot = 0, .tBuffer = ptView->atPickBuffer[i], .szBufferRange = sizeof(uint32_t) * 2}
+                { .uSlot = 0, .tBuffer = ptView->tPicking.atReadbackBuffers[i], .szBufferRange = sizeof(uint32_t) * 2}
             }
         };
-        gptGfx->update_bind_group(gptData->ptDevice, ptView->atPickBindGroup[i], &tPickBGData);
+        gptGfx->update_bind_group(gptData->ptDevice, ptView->tPicking.atBindGroups[i], &tPickBGData);
 
         const plBindGroupUpdateData tView2BGData = {
             .atBufferBindings = {

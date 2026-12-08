@@ -490,6 +490,21 @@ typedef struct _plViewAtmosphere
     plBindGroupHandle atAerialBG[PL_MAX_FRAMES_IN_FLIGHT];      // composite into final color using depth
 } plViewAtmosphere;
 
+// Owned by one view. GPU requests use frame-slot buffers; begin_frame reads a
+// completed slot, and get_hovered_entity consumes its new-result notification.
+typedef struct _plViewPicking
+{
+    plBindGroupHandle atBindGroups[PL_MAX_FRAMES_IN_FLIGHT];
+    plBufferHandle    atReadbackBuffers[PL_MAX_FRAMES_IN_FLIGHT];
+    bool              abReadbackPending[PL_MAX_FRAMES_IN_FLIGHT];
+    bool              abResultReady[PL_MAX_FRAMES_IN_FLIGHT];
+
+    bool     bRequestPending;
+    plVec2   tOffset;
+    plVec2   tWindowScale;
+    plEntity tHoveredEntity; // last completed result, also returned when no new result is ready
+} plViewPicking;
+
 typedef struct _plView
 {
     plScene* ptParentScene; // borrowed; must outlive this view
@@ -499,7 +514,6 @@ typedef struct _plView
     plGpuDirectionLightShadow* sbtDLightShadowData;
 
     // bind groups
-    plBindGroupHandle atPickBindGroup[PL_MAX_FRAMES_IN_FLIGHT];
     plBindGroupHandle tLightingBindGroup;
     plBindGroupHandle atDeferredBG1[PL_MAX_FRAMES_IN_FLIGHT];
     plBindGroupHandle atJFABindGroups[2];
@@ -531,20 +545,14 @@ typedef struct _plView
     plViewAO         tAO;
 
     // GPU buffers
-    plBufferHandle atPickBuffer[PL_MAX_FRAMES_IN_FLIGHT];
     plBufferHandle atViewBuffers[PL_MAX_FRAMES_IN_FLIGHT];
     plBufferHandle atDShadowCameraBuffers[PL_MAX_FRAMES_IN_FLIGHT];
     plBufferHandle atSunCameraBuffers[PL_MAX_FRAMES_IN_FLIGHT];
     plBufferHandle atDLightShadowDataBuffer[PL_MAX_FRAMES_IN_FLIGHT];
     plBufferHandle atClusterBuffers[PL_MAX_FRAMES_IN_FLIGHT];
 
-    // picking system (results are read back PL_MAX_FRAMES_IN_FLIGHT frames later)
-    bool     abHoverResultProcessing[PL_MAX_FRAMES_IN_FLIGHT];
-    bool     abHoverResultReady[PL_MAX_FRAMES_IN_FLIGHT];
-    bool     bRequestHoverCheck;
-    plVec2   tHoverOffset;
-    plVec2   tHoverWindowRatio;
-    plEntity tHoveredEntity;
+    // picking requests, GPU readback & completed results
+    plViewPicking tPicking;
     
     // drawing api
     plDrawList3D* pt3DGizmoDrawList;
