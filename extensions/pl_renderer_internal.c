@@ -5409,6 +5409,69 @@ pl__render_view_ssgi_pass(plView* ptView, plCommandBuffer* ptCmd)
 //-----------------------------------------------------------------------------
 
 static void
+pl__renderer_release_bloom_textures(plView* ptView)
+{
+    // Resize/disable retain CPU array capacity; view destruction frees it afterward.
+    for(uint32_t i = 0; i < pl_sb_size(ptView->tBloom.sbtDownChain); i++)
+    {
+        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tBloom.sbtDownChain[i]);
+        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tBloom.sbtUpChain[i]);
+    }
+    pl_sb_reset(ptView->tBloom.sbtDownChain);
+    pl_sb_reset(ptView->tBloom.sbtUpChain);
+    ptView->tBloom.uChainLength = 0;
+}
+
+static void
+pl__renderer_ensure_bloom_textures(plView* ptView, const plRendererBloomOptions* ptOptions)
+{
+    // Called during view preparation. Shrinking the requested chain retains spare
+    // levels; resize_view releases textures before dimensions are used here again.
+    uint32_t uBloomTextureCount = pl_sb_size(ptView->tBloom.sbtDownChain);
+
+    if(ptOptions->tFlags & PL_RENDERER_BLOOM_FLAGS_ACTIVE && uBloomTextureCount < ptOptions->uChainLength)
+    {
+
+        uint32_t uNewTexturesNeeded = ptOptions->uChainLength - uBloomTextureCount;
+
+        plTextureDesc tBloomTextureDesc = {
+            .tDimensions   = {ptView->tTargetSize.x, ptView->tTargetSize.y, 1},
+            .eFormat       = PL_FORMAT_R16G16B16A16_FLOAT,
+            .uLayers       = 1,
+            .uMips         = 1,
+            .eType         = PL_TEXTURE_TYPE_2D,
+            .eUsage        = PL_TEXTURE_USAGE_SAMPLED | PL_TEXTURE_USAGE_STORAGE,
+            .pcDebugName   = "bloom"
+        };
+
+        tBloomTextureDesc.tDimensions.x *= powf(0.5f, (float)uBloomTextureCount);
+        tBloomTextureDesc.tDimensions.y *= powf(0.5f, (float)uBloomTextureCount);
+
+        for(uint32_t i = 0; i < uNewTexturesNeeded; i++)
+        {
+
+            // view too small for more mips; this view just uses a shorter
+            // chain (don't modify the shared scene settings)
+            if(tBloomTextureDesc.tDimensions.x < 1.0f || tBloomTextureDesc.tDimensions.y < 1.0f)
+                break;
+
+            plTextureHandle tBloomUpTexture = {0};
+            plTextureHandle tBloomDownTexture = {0};
+
+            gptStarter->create_texture(&tBloomTextureDesc, NULL, 0, &tBloomUpTexture);
+            gptStarter->create_texture(&tBloomTextureDesc, NULL, 0, &tBloomDownTexture);
+
+            pl_sb_push(ptView->tBloom.sbtDownChain, tBloomDownTexture);
+            pl_sb_push(ptView->tBloom.sbtUpChain, tBloomUpTexture);
+
+            tBloomTextureDesc.tDimensions.x *= 0.5f;
+            tBloomTextureDesc.tDimensions.y *= 0.5f;
+        }
+    }
+    ptView->tBloom.uChainLength = pl_min(ptOptions->uChainLength, pl_sb_size(ptView->tBloom.sbtDownChain));
+}
+
+static void
 pl__render_view_bloom_pass(plView* ptView)
 {
     PL_RENDERER_STAT("renderer / bloom views", 1);
