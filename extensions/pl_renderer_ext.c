@@ -778,6 +778,8 @@ pl_renderer_destroy_view(plView* ptView)
     gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tTonemapBG);
     gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tOutline.atCompositeBG[0]);
     gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tOutline.atCompositeBG[1]);
+    gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tOutline.atJumpFloodBG[0]);
+    gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tOutline.atJumpFloodBG[1]);
 
     for(uint32_t i = 0; i < pl_sb_size(ptView->tBloom.sbtDownChain); i++)
     {
@@ -800,6 +802,13 @@ pl_renderer_destroy_view(plView* ptView)
         gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tPicking.atBindGroups[i]);
         gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->atDeferredBG1[i]);
         gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->atViewBG[i]);
+        // These groups are created for every view, even when the effects are disabled.
+        gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tShadows.atDirectionalBG[i]);
+        gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tShadows.atSunBG[i]);
+        gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tAtmosphere.atSkyViewLutBG[i]);
+        gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tAtmosphere.atAerialLutBG[i]);
+        gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tAtmosphere.atSkyBG[i]);
+        gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, ptView->tAtmosphere.atAerialBG[i]);
     }
 
     gptDraw->return_3d_drawlist(ptView->pt3DDrawList);
