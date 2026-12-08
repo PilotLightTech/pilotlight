@@ -5169,7 +5169,7 @@ pl__render_view_forward_depth_normal_pass(plView* ptView, plCommandBuffer* ptCmd
 }
 
 static void
-pl__renderer_release_ao(plView* ptView)
+pl__renderer_release_ao_working_textures(plView* ptView)
 {
     // Releases only working levels; tAO.tResult stays valid for lighting bindings.
 
@@ -5186,18 +5186,12 @@ pl__renderer_release_ao(plView* ptView)
 }
 
 static void
-pl__render_view_ao_pass(plView* ptView, plCommandBuffer* ptCmd)
+pl__renderer_ensure_ao_working_textures(plView* ptView, int iLevels)
 {
-    plScene* ptScene = ptView->ptParentScene;
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
-    const plRendererAOOptions* ptOptions = &ptSettings->tAO;
-    const int iLevels = ptOptions->tMode == PL_RENDERER_AO_MSAO ? 3 : 1;
-    PL_RENDERER_STAT("renderer / AO views", 1);
-    PL_RENDERER_STAT("renderer / AO dispatches", iLevels * 2 + 1);
-    PL_RENDERER_STAT("renderer / AO output pixels", (double)ptView->tTargetSize.x * ptView->tTargetSize.y);
-
+    // Called only for enabled AO. Keep unused MSAO levels until resize or release.
+    // The final lighting result is managed with the main view textures.
     if(ptView->tAO.tSize.x != ptView->tTargetSize.x || ptView->tAO.tSize.y != ptView->tTargetSize.y)
-        pl__renderer_release_ao(ptView);
+        pl__renderer_release_ao_working_textures(ptView);
 
     ptView->tAO.tSize = ptView->tTargetSize;
     for(int i = 0; i < iLevels; i++)
@@ -5224,6 +5218,16 @@ pl__render_view_ao_pass(plView* ptView, plCommandBuffer* ptCmd)
         tDesc.pcDebugName = "AO visibility";
         gptStarter->create_texture(&tDesc, NULL, 0, &ptView->tAO.atVisibility[i]);
     }
+}
+
+static void
+pl__render_view_ao_pass(plView* ptView, plCommandBuffer* ptCmd, const plRendererAOOptions* ptOptions, int iLevels)
+{
+    plScene* ptScene = ptView->ptParentScene;
+    // Working textures are ready; transient bindings and barriers belong to recording.
+    PL_RENDERER_STAT("renderer / AO views", 1);
+    PL_RENDERER_STAT("renderer / AO dispatches", iLevels * 2 + 1);
+    PL_RENDERER_STAT("renderer / AO output pixels", (double)ptView->tTargetSize.x * ptView->tTargetSize.y);
 
     gptGfx->push_debug_group(ptCmd, "Ambient Occlusion", (plVec4){0.2f, 0.3f, 0.4f, 1.0f});
     // Each level has a depth reduction and an AO evaluation; the last pass filters

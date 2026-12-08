@@ -749,7 +749,7 @@ pl_renderer_destroy_view(plView* ptView)
         }
     }
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAlbedoTexture);
-    pl__renderer_release_ao(ptView);
+    pl__renderer_release_ao_working_textures(ptView);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAO.tResult);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tNormalTexture);
     gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAOMetalRoughnessTexture);
@@ -3062,7 +3062,12 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
             gptGfx->end_compute_pass(ptSceneCmdBuffer);
         }
         if(bAO)
-            pl__render_view_ao_pass(ptView, ptSceneCmdBuffer);
+        {
+            const plRendererAOOptions* ptAOOptions = &ptSettings->tAO;
+            const int iAOLevels = ptAOOptions->tMode == PL_RENDERER_AO_MSAO ? 3 : 1;
+            pl__renderer_ensure_ao_working_textures(ptView, iAOLevels);
+            pl__render_view_ao_pass(ptView, ptSceneCmdBuffer, ptAOOptions, iAOLevels);
+        }
         for(uint32_t i = 0; i < 4; i++)
             tMainRenderInfo.atColorAttachments[i].eLoadOp = PL_LOAD_OP_LOAD;
         tMainRenderInfo.tDepthAttachment.eLoadOp = PL_LOAD_OP_LOAD;
@@ -3072,7 +3077,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     }
 
     if(!bAO && gptGfx->is_texture_valid(gptData->ptDevice, ptView->tAO.atVisibility[0]))
-        pl__renderer_release_ao(ptView);
+        pl__renderer_release_ao_working_textures(ptView);
 
     // deferred lighting
     //-----------------------------------------------------------------------------
