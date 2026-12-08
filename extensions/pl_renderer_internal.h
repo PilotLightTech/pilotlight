@@ -608,6 +608,13 @@ typedef struct _plView
 // [SECTION] scene state
 //-----------------------------------------------------------------------------
 
+// Value inputs captured at prepare_scene entry. No asset ownership is transferred.
+typedef struct _plScenePreparedInputs
+{
+    plRenderSettings    tSettings;
+    plRenderEnvironment tEnvironment;
+} plScenePreparedInputs;
+
 typedef struct _plScene
 {
     plSceneDesc          tInit;
@@ -625,6 +632,9 @@ typedef struct _plScene
 
     plAssetHandle tSettings;
     plAssetHandle tEnvironment;
+
+    // Refreshed once per preparation; shared by its resources, probes and paired views.
+    plScenePreparedInputs tPrepared;
 
     // Scene-owned capture G-buffers, cached by resolution.
     plEnvironmentProbeDataPack* sbtProbeDataPacks;
@@ -1018,7 +1028,7 @@ static void     pl__renderer_scene_create_buffers            (plScene*);
 static void     pl__renderer_scene_create_bindgroups         (plScene*);
 static void     pl__renderer_scene_update_bindgroups         (plScene*);
 static void     pl__renderer_scene_create_brdf_lut           (plScene*);
-static void     pl__renderer_scene_create_sky_luts_textures  (plScene*);
+static void     pl__renderer_scene_create_sky_luts_textures  (plScene*, const plRendererSkyOptions*);
 static void     pl__renderer_scene_update_sky_luts_bindgroups(plScene*);
 static void     pl__renderer_scene_load_skybox_from_panorama (plScene*, const char* path, int res);
 static uint32_t pl__renderer_get_or_create_material_slot     (plScene*, plAssetHandle);
@@ -1030,7 +1040,7 @@ static void pl__renderer_view_create_textures           (plView*);
 static void pl__renderer_view_create_buffers            (plView*);
 static void pl__renderer_view_create_bindgroups         (plView*);
 static void pl__renderer_view_update_bindgroups         (plView*);
-static void pl__renderer_view_create_sky_luts_textures  (plView*);
+static void pl__renderer_view_create_sky_luts_textures  (plView*, const plRendererSkyOptions*);
 static void pl__renderer_view_update_sky_luts_bindgroups(plView*);
 
 // environment probe helpers

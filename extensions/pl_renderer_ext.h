@@ -206,10 +206,11 @@ typedef struct _plRendererI
     //   prepare_view(A); render_view(A); prepare_view(B); render_view(B); ...
     // Pair preparation/rendering: views share the scene's sun/directional shadow image.
     // These calls also reuse renderer scratch; they are not concurrent recording APIs.
-    // Settings/environment assets are read live; prepare_scene does not snapshot them.
-    // begin_frame already consumes some settings for resource updates. Later edits
-    // can reach preparation/rendering before those resources are refreshed.
-    // Keep inputs stable through scene preparation and all paired view renders.
+    // Finish view creation/resize and forward settings/environment asset notifications first.
+    // prepare_scene copies those two assets, reconciles their dirty resources, and uses the
+    // copies for its scheduled probes and all paired views. Later edits apply next preparation.
+    // Other scene/ECS/material/debug state and shader reloads must stay stable while recording;
+    // the copies do not retain referenced assets or freeze a probe capture across preparations.
     bool (*begin_frame)  (void);
     void (*prepare_scene)(plScene*, const plCamera**, uint32_t cameraCount);
     void (*prepare_view) (plView*, const plCamera*);

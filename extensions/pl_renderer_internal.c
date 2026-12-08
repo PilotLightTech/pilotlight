@@ -812,7 +812,7 @@ pl__renderer_pack_view_shadow_atlas(plScene* ptScene)
 
     uint32_t uLightCount = pl_sb_size(ptScene->sbtDirectionLights);
 
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
 
     const plPackRect tSunPackRect = {
         .iWidth  = (int)ptSettings->tShadows.uShadowResolution * (int)ptSettings->tShadows.uShadowCascadeCount,
@@ -862,7 +862,7 @@ pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptS
     plDevice*     ptDevice   = gptData->ptDevice;
     plDrawStream* ptStream   = &gptData->tDrawStream;
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
 
     // pass 1: atlas placement & light cameras
     const uint32_t uLightCount = pl_sb_size(ptScene->sbtShadowRects);
@@ -1508,7 +1508,7 @@ pl__renderer_generate_direction_view_map(plCommandBuffer* ptCommandBuffer, plSce
     plDevice*      ptDevice  = gptData->ptDevice;
     plDrawStream*  ptStream  = &gptData->tDrawStream;
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
 
     const float fProjScaleY = 1.0f / tanf(ptSceneCamera->fYFov / 2.0f);
     const float fAspect = ptSceneCamera->fAspectRatio;
@@ -1937,7 +1937,7 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
     plDevice*      ptDevice  = gptData->ptDevice;
     plDrawStream*  ptStream  = &gptData->tDrawStream;
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
 
     const float fProjScaleY = 1.0f / tanf(ptSceneCamera->fYFov / 2.0f);
     const float fAspect = ptSceneCamera->fAspectRatio;
@@ -3865,7 +3865,7 @@ pl__render_view_deferred_lighting_pass(plScene* ptScene, plCommandBuffer* ptComm
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
     plDevice*      ptDevice  = gptData->ptDevice;
     plDrawStream*  ptStream  = &gptData->tDrawStream;
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
 
     gptGfx->push_debug_group(ptCommandBuffer, "Lights", (plVec4){0.33f, 0.02f, 0.20f, 1.0f});
 
@@ -5302,7 +5302,7 @@ static bool
 pl__renderer_ssgi_enabled(plView* ptView)
 {
     plScene* ptScene = ptView->ptParentScene;
-    const plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
     return ptSettings->tSSGI.bEnabled && ptSettings->tSSGI.fStrength > 0.0f && ptSettings->tSSGI.fRadius > 0.0f && ptScene->tShaderDebugMode == PL_SHADER_DEBUG_MODE_NONE && ptView->tTargetSize.x > 0 && ptView->tTargetSize.y > 0;
 }
 
@@ -5490,7 +5490,7 @@ pl__render_view_bloom_pass(plView* ptView)
     plCommandPool* ptCmdPool = gptStarter->get_current_command_pool();
     plDevice*      ptDevice  = gptData->ptDevice;
     plScene*       ptScene   = ptView->ptParentScene;
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
 
     const uint32_t uChainLength = ptView->tBloom.uChainLength;
 
@@ -5875,7 +5875,7 @@ pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
     const uint32_t uFrame = gptGfx->get_current_frame_index();
     const uint32_t uCurrent = ptView->tClouds.uHistoryIndex;
     const uint32_t uPrevious = 1 - uCurrent;
-    const plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
+    const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
     const float fDelta = ptScene->tSceneData.g_time - ptView->tClouds.fHistoryTime;
     const bool bTemporal = ptEnvironment->fCloudTemporalBlend > 0.0f && fabsf(ptView->tViewData.tCameraProjection[0].d[15]) < 0.5f;
     const plVec3 tCamera = ptView->tViewData.tCameraPos.xyz;
@@ -5999,7 +5999,7 @@ pl__cloud_shadow_prepare(plScene* ptScene, const plCamera* ptCamera)
 {
     plGpuSceneData* ptData = &ptScene->tSceneData;
     ptData->tCloudShadowCenter.w = -1.0f;
-    const plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
+    const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
     const bool bClouds = ptData->tCloudLayer.x > 0.0f && ptData->tCloudLayer.w > 0.0f;
     // Include views that are not rendered this frame when retiring unused targets.
     if(!bClouds || ptEnvironment->uCloudResolutionDivisor < 2)
@@ -6289,7 +6289,7 @@ pl__render_view_tonemap_pass(plView* ptView)
     
     plDynamicBinding tTonemapDynamicBinding = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynTonemap));
     plGpuDynTonemap* ptTonemapData = (plGpuDynTonemap*)tTonemapDynamicBinding.pcData;
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
     ptTonemapData->iMode = ptSettings->tTonemap.tMode;
     ptTonemapData->fExposure = ptSettings->tTonemap.fExposure;
     ptTonemapData->fBrightness = ptSettings->tTonemap.fBrightness;
@@ -6583,8 +6583,8 @@ static void
 pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptProbe, plProbeCaptureSettings* ptProbeComp, plCommandBuffer* ptCmd, uint32_t uFaceCount)
 {
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, __FUNCTION__);
-    plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
     plDevice* ptDevice = gptData->ptDevice;
     plDrawStream* ptStream = &gptData->tDrawStream;
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
@@ -7648,9 +7648,8 @@ pl__renderer_scene_update_bindgroups(plScene* ptScene)
 }
 
 static void
-pl__renderer_scene_create_sky_luts_textures(plScene* ptScene)
+pl__renderer_scene_create_sky_luts_textures(plScene* ptScene, const plRendererSkyOptions* ptOptions)
 {
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
     plDevice* ptDevice = gptData->ptDevice;
     if(gptGfx->is_texture_valid(ptDevice, ptScene->atSunTransmissionLut[0]))
     {
@@ -7663,7 +7662,7 @@ pl__renderer_scene_create_sky_luts_textures(plScene* ptScene)
     }
 
     const plTextureDesc tSunTransmissionLutDesc = {
-        .tDimensions = { .xy = ptSettings->tSky.tTransmissionLutResolution, 1},
+        .tDimensions = { .xy = ptOptions->tTransmissionLutResolution, 1},
         .eFormat     = PL_FORMAT_R11G11B10_FLOAT,
         .uLayers     = 1,
         .uMips       = 1,
@@ -7673,7 +7672,7 @@ pl__renderer_scene_create_sky_luts_textures(plScene* ptScene)
     };
 
     const plTextureDesc tSunMultiscatterLutDesc = {
-        .tDimensions = { .xy = ptSettings->tSky.tMultiscatterLutResolution, 1},
+        .tDimensions = { .xy = ptOptions->tMultiscatterLutResolution, 1},
         .eFormat     = PL_FORMAT_R11G11B10_FLOAT,
         .uLayers     = 1,
         .uMips       = 1,
@@ -7683,7 +7682,7 @@ pl__renderer_scene_create_sky_luts_textures(plScene* ptScene)
     };
 
     const plTextureDesc tSkyLutDesc = {
-        .tDimensions = { .xy = ptSettings->tSky.tSkyLutResolution, 1},
+        .tDimensions = { .xy = ptOptions->tSkyLutResolution, 1},
         .eFormat     = PL_FORMAT_R11G11B10_FLOAT,
         .uLayers     = 1,
         .uMips       = 1,
@@ -9522,7 +9521,9 @@ pl__renderer_scene_create_textures(plScene* ptScene)
     };
     gptStarter->create_texture(&tLutTextureDesc, NULL, 0, &ptScene->tBrdfLutTexture);
 
-    pl__renderer_scene_create_sky_luts_textures(ptScene);
+    // Bootstrap uses authored options; there may not have been a scene preparation yet.
+    const plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    pl__renderer_scene_create_sky_luts_textures(ptScene, &ptSettings->tSky);
 }
 
 static void
@@ -9702,10 +9703,9 @@ pl__renderer_scene_create_brdf_lut(plScene* ptScene)
 //-----------------------------------------------------------------------------
 
 static void
-pl__renderer_view_create_sky_luts_textures(plView* ptView)
+pl__renderer_view_create_sky_luts_textures(plView* ptView, const plRendererSkyOptions* ptOptions)
 {
     plDevice* ptDevice = gptData->ptDevice;
-    plRenderSettings* ptSettings = gptAsset->get_data(ptView->ptParentScene->tSettings);
 
     if(gptGfx->is_texture_valid(ptDevice, ptView->tAtmosphere.atSkyViewLut[0]))
     {
@@ -9717,7 +9717,7 @@ pl__renderer_view_create_sky_luts_textures(plView* ptView)
     }
 
     const plTextureDesc tSkyLutDesc = {
-        .tDimensions = { .xy = ptSettings->tSky.tSkyLutResolution, 1},
+        .tDimensions = { .xy = ptOptions->tSkyLutResolution, 1},
         .eFormat     = PL_FORMAT_R11G11B10_FLOAT,
         .uLayers     = 1,
         .uMips       = 1,
@@ -9727,7 +9727,7 @@ pl__renderer_view_create_sky_luts_textures(plView* ptView)
     };
 
     const plTextureDesc tAerialLutDesc = {
-        .tDimensions = ptSettings->tSky.tAerialLutResolution,
+        .tDimensions = ptOptions->tAerialLutResolution,
         .eFormat     = PL_FORMAT_R16G16B16A16_FLOAT,
         .uLayers     = 1,
         .uMips       = 1,
@@ -9884,7 +9884,9 @@ pl__renderer_view_create_textures(plView* ptView)
     gptStarter->create_texture(&tMaskTextureDesc, NULL, 0, &ptView->tOutline.tMaskTexture1);
     gptStarter->create_texture(&tRawOutputTextureDesc, NULL, 0, &ptView->tFinalTexture);
 
-    pl__renderer_view_create_sky_luts_textures(ptView);
+    // Creation/resize precedes preparation and uses the current authored options.
+    const plRenderSettings* ptSettings = gptAsset->get_data(ptView->ptParentScene->tSettings);
+    pl__renderer_view_create_sky_luts_textures(ptView, &ptSettings->tSky);
 }
 
 static void
@@ -11138,7 +11140,7 @@ pl__renderer_update_instance_buffer(plScene* ptScene)
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, "update shadow instance buffer");
 
     plDevice* ptDevice  = gptData->ptDevice;
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
     
     // update transform & instance buffers since we are now using indices
     plBuffer* ptInstanceBuffer = gptGfx->get_buffer(ptDevice, ptScene->tInstanceBuffer);
@@ -11700,7 +11702,7 @@ pl__renderer_render_debug_view(plView* ptView, const plRenderViewDesc* ptViewDes
         gptDraw->add_3d_transform(ptView->pt3DDrawList, &tTransform, 10.0f, (plDrawLineOptions){.fThickness = 0.02f});
     }
 
-    plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
+    const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
 
     if(ptEnvironment->eFlags & PL_RENDERER_SKY_FLAGS_SHOW_VISUALIZER)
     {
@@ -11742,8 +11744,8 @@ static void
 pl__renderer_update_sky_probe(plScene* ptScene)
 {
 
-    plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
 
 
     // for convenience

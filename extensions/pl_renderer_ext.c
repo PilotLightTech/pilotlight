@@ -854,6 +854,8 @@ pl__quat_rotation_y(float fRadians)
 void
 pl_renderer_load_component_library(plScene* ptScene, plComponentLibrary* ptLibrary)
 {
+    // Membership/bootstrap changes require a new preparation before rendering.
+    ptScene->bShadowAtlasReady = false;
     // Borrows the library and builds renderer membership from its components.
     // This populates a scene; it does not tear down membership from a previously loaded library.
 
@@ -892,6 +894,7 @@ pl_renderer_load_component_library(plScene* ptScene, plComponentLibrary* ptLibra
     {
         ptScene->tEnvironment = gptAsset->load("/assets/environments/skybox.plenvironment");
     }
+    ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_SKY_LUTS_DIRTY;
     ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_SKYBOX_DIRTY;
     ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_ALL_PROBES_DIRTY;
 
@@ -1297,6 +1300,8 @@ pl_renderer_destroy_scene(plScene* ptScene)
 plView*
 pl_renderer_create_view(plScene* ptScene, const plViewDesc* ptDesc)
 {
+    // Membership/bootstrap changes require a new preparation before rendering.
+    ptScene->bShadowAtlasReady = false;
 
     plView* ptView = PL_ALLOC(sizeof(plView));
     memset(ptView, 0, sizeof(plView));
@@ -1338,6 +1343,9 @@ pl_renderer_create_view(plScene* ptScene, const plViewDesc* ptDesc)
 void
 pl_renderer_resize_view(plView* ptView, plVec2 tDimensions)
 {
+    // Resize before prepare_scene so authored LUT options and prepared dispatch sizes agree.
+    ptView->ptParentScene->bShadowAtlasReady = false;
+
     // Active dimensions change immediately, but main targets grow only past capacity.
     // Bloom is rebuilt lazily after any resize; use the returned max UV when displaying the view.
 
@@ -1711,6 +1719,10 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     // bShadowAtlasReady stays false on preparation failure so views retain their previous image.
 
     ptScene->bShadowAtlasReady = false;
+    // Capture after caller edits/notifications, before any settings-dependent scene work.
+    // memcpy preserves environment padding used by cloud history's byte comparison.
+    memcpy(&ptScene->tPrepared.tSettings, gptAsset->get_data(ptScene->tSettings), sizeof(ptScene->tPrepared.tSettings));
+    memcpy(&ptScene->tPrepared.tEnvironment, gptAsset->get_data(ptScene->tEnvironment), sizeof(ptScene->tPrepared.tEnvironment));
     PL_PROFILE_BEGIN_SAMPLE(gptProfile, 0, __FUNCTION__);
 
     ptScene->tInternalFlags = PL_SCENE_INTERNAL_FLAG_ACTIVE | (ptScene->tInternalFlags & (PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY | PL_SCENE_INTERNAL_FLAG_OBJECT_COUNT_DIRTY));
@@ -1807,8 +1819,62 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
     plCommandPool* ptCmdPool = gptStarter->get_current_command_pool();
     plDevice*      ptDevice  = gptData->ptDevice;
-    plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
+
+    // Reconcile settings-dependent resources after caller edits and object-group changes,
+    // before scene constants, shadows, atmosphere dispatches or probe captures consume them.
+    if(ptSettings->tShadows.tFlags & PL_RENDERER_SHADOW_FLAGS_MULTI_VIEWPORT)
+    {
+        if(!ptScene->bMultiViewport)
+        {
+            ptScene->bMultiViewport = true;
+            ptScene->tInternalFlags |= PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY;
+        }
+    }
+    else if(ptScene->bMultiViewport)
+    {
+        ptScene->bMultiViewport = false;
+        ptScene->tInternalFlags |= PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY;
+    }
+
+    // Instance data is shared, and LUT refresh rewrites bindings for every frame slot.
+    // Drain both timelines before changing either, including work submitted earlier this frame.
+    if((ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY) || (ptScene->tFlags & PL_RENDERER_SCENE_FLAGS_SKY_LUTS_DIRTY))
+    {
+        gptGfx->wait_semaphore(ptDevice, gptStarter->get_current_timeline_semaphore(), gptStarter->get_current_timeline_value());
+        gptGfx->wait_semaphore(ptDevice, gptStarter->get_last_timeline_semaphore(), gptStarter->get_last_timeline_value());
+    }
+
+    if(ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY)
+    {
+        pl__renderer_update_instance_buffer(ptScene);
+        ptScene->tInternalFlags &= ~PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY;
+    }
+
+    if(ptScene->tFlags & PL_RENDERER_SCENE_FLAGS_SKY_LUTS_DIRTY)
+    {
+        pl__renderer_scene_create_sky_luts_textures(ptScene, &ptSettings->tSky);
+        pl__renderer_scene_update_sky_luts_bindgroups(ptScene);
+
+        for(uint32_t uViewIndex = 0; uViewIndex < pl_sb_size(ptScene->sbptViews); uViewIndex++)
+        {
+            plView* ptView = ptScene->sbptViews[uViewIndex];
+            pl__renderer_view_create_sky_luts_textures(ptView, &ptSettings->tSky);
+            pl__renderer_view_update_sky_luts_bindgroups(ptView);
+        }
+        ptScene->tFlags &= ~PL_RENDERER_SCENE_FLAGS_SKY_LUTS_DIRTY;
+    }
+
+    if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_SKYBOX && ptScene->tFlags & PL_RENDERER_SCENE_FLAGS_SKYBOX_DIRTY)
+    {
+        if(gptGfx->is_texture_valid(ptDevice, ptScene->tSkyboxTexture))
+            gptGfx->queue_texture_for_deletion(ptDevice, ptScene->tSkyboxTexture);
+        plTextureAsset* ptSkyboxTexture = gptAsset->get_data(ptEnvironment->tSkyboxTexture);
+        pl__renderer_scene_load_skybox_from_panorama(ptScene, ptSkyboxTexture->pcSourceFile, ptEnvironment->uSkyboxResolution);
+        ptScene->tFlags &= ~PL_RENDERER_SCENE_FLAGS_SKYBOX_DIRTY;
+        ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_ALL_PROBES_DIRTY;
+    }
 
     // update light CPU side light buffers
     //-----------------------------------------------------------------------------
@@ -2375,7 +2441,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
     plDevice*      ptDevice  = gptData->ptDevice;
 
     plScene* ptScene = ptView->ptParentScene;
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
 
     // update view data
     //-----------------------------------------------------------------------------
@@ -2401,7 +2467,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
     // Select this frame's cloud outputs before uploading the view constants.
     // The cloud pass fills them before the transmission/water pass samples them.
     ptView->tViewData.tCloudTransportCache = (plVec4){-1, -1, 0, 0};
-    const plRenderEnvironment* ptCloudEnvironment = gptAsset->get_data(ptScene->tEnvironment);
+    const plRenderEnvironment* ptCloudEnvironment = &ptScene->tPrepared.tEnvironment;
     if((ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_TRANSMISSION_REQUIRED) && ptScene->tSceneData.tCloudLayer.x > 0.0f && ptScene->tSceneData.tCloudLayer.w > 0.0f &&
        ptCloudEnvironment->uCloudResolutionDivisor >= 2 && ptView->tTargetSize.x > 0 && ptView->tTargetSize.y > 0)
     {
@@ -2503,7 +2569,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
 
     pl__renderer_ensure_bloom_textures(ptView, &ptSettings->tBloom);
 
-    plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
+    const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
     if(ptEnvironment->eMode & PL_RENDERER_SKY_MODE_REALISTIC)
     {
         plCommandBuffer* ptSunCmdBuffer = gptGfx->request_command_buffer(ptCmdPool, "view sky LUT");
@@ -2673,7 +2739,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     plCommandPool* ptCmdPool = gptStarter->get_current_command_pool();
     plDevice*      ptDevice  = gptData->ptDevice;
     plScene*       ptScene   = ptView->ptParentScene;
-    plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
+    const plRenderSettings* ptSettings = &ptScene->tPrepared.tSettings;
 
     //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~culling~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -3111,7 +3177,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     gptGfx->push_debug_group(ptSceneCmdBuffer, "Forward Lighting", (plVec4){0.33f, 0.02f, 0.20f, 1.0f});
 
     // skybox
-    plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
+    const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
     if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_SKYBOX && ptScene->tSkyboxTexture.uIndex != 0)
     {
         plMat4 tTransformMat = pl_mat4_translate_vec3(ptCamera->tPositionF);
@@ -3201,7 +3267,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         }
         if(bClouds)
         {
-            const plRenderEnvironment* ptCloudEnvironment = gptAsset->get_data(ptScene->tEnvironment);
+            const plRenderEnvironment* ptCloudEnvironment = &ptScene->tPrepared.tEnvironment;
             if(ptCloudEnvironment->uCloudResolutionDivisor >= 2)
             {
                 PL_RENDERER_STAT("renderer / cloud low resolution views", 1);
@@ -3726,7 +3792,7 @@ pl_renderer_begin_frame(void)
     if(gptData->bShowTools)
         pl__renderer_draw_tools();
 
-    // perform GPU buffer updates
+    // Upload dirty materials and retrieve completed picks for the reusable frame slot.
     const uint32_t uFrameIdx = gptGfx->get_current_frame_index();
 
     // Discover decal materials before the existing material/texture upload pass.
@@ -3736,8 +3802,7 @@ pl_renderer_begin_frame(void)
             pl__renderer_prepare_decal_materials(gptData->sbptScenes[i]);
     }
 
-    // Material & instance buffer updates overwrite GPU data that frames still in
-    // flight may read, so wait for the GPU to go idle when either is pending.
+    // Dirty materials overwrite shared GPU data that earlier submissions may still read.
     bool bFullFlushNeeded = false;
 
     for(uint32_t uSceneIndex = 0; uSceneIndex < pl_sb_size(gptData->sbptScenes); uSceneIndex++)
@@ -3746,28 +3811,11 @@ pl_renderer_begin_frame(void)
         if(!(ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_ACTIVE))
             continue;
 
-        plRenderSettings* ptSettings = gptAsset->get_data(ptScene->tSettings);
-        if(ptSettings->tShadows.tFlags & PL_RENDERER_SHADOW_FLAGS_MULTI_VIEWPORT)
-        {
-            if(!ptScene->bMultiViewport)
-            {
-                ptScene->bMultiViewport = true;
-                ptScene->tInternalFlags |= PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY;
-            }
-        }
-        else if(ptScene->bMultiViewport)
-        {
-            ptScene->bMultiViewport = false;
-            ptScene->tInternalFlags |= PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY;
-        }
-
-        // Keep checking every scene's mode even after one scene requires a flush.
-        if(pl_sb_size(ptScene->sbtDirtyMaterials) > 0 || (ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY))
+        if(pl_sb_size(ptScene->sbtDirtyMaterials) > 0)
             bFullFlushNeeded = true;
     }
 
-    // Materials and shadow-instance data are shared across frame slots; wait for
-    // both timelines before overwriting them. Per-slot buffers alone do not need this drain.
+    // Material data is shared across frame slots; wait for both timelines before overwriting it.
     if(bFullFlushNeeded)
     {
         gptGfx->wait_semaphore(ptDevice, gptStarter->get_current_timeline_semaphore(), gptStarter->get_current_timeline_value());
@@ -3779,24 +3827,6 @@ pl_renderer_begin_frame(void)
         plScene* ptScene = gptData->sbptScenes[uSceneIndex];
         if(!(ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_ACTIVE))
             continue;
-
-        plRenderEnvironment* ptEnvironment = gptAsset->get_data(ptScene->tEnvironment);
-        if(ptScene->tFlags & PL_RENDERER_SCENE_FLAGS_SKY_LUTS_DIRTY)
-        {
-            pl__renderer_scene_create_sky_luts_textures(ptScene);
-            pl__renderer_scene_update_sky_luts_bindgroups(ptScene);
-        }
-
-        if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_SKYBOX && ptScene->tFlags & PL_RENDERER_SCENE_FLAGS_SKYBOX_DIRTY)
-        {
-            if(gptGfx->is_texture_valid(ptDevice, ptScene->tSkyboxTexture))
-                gptGfx->queue_texture_for_deletion(ptDevice, ptScene->tSkyboxTexture);
-            plTextureAsset* ptSkyboxTexture = gptAsset->get_data(ptEnvironment->tSkyboxTexture);
-            pl__renderer_scene_load_skybox_from_panorama(ptScene, ptSkyboxTexture->pcSourceFile, ptEnvironment->uSkyboxResolution);
-            ptScene->tFlags &= ~PL_RENDERER_SCENE_FLAGS_SKYBOX_DIRTY;
-            ptScene->tFlags |= PL_RENDERER_SCENE_FLAGS_ALL_PROBES_DIRTY;
-        }
-        
 
         if(pl_sb_size(ptScene->sbtDirtyMaterials) > 0)
         {
@@ -3929,21 +3959,9 @@ pl_renderer_begin_frame(void)
             pl_sb_free(ptScene->sbtSkinVertexDataBuffer);
         }
 
-        if(ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY)
-        {
-            pl__renderer_update_instance_buffer(ptScene);
-            ptScene->tInternalFlags &= ~PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY;
-        }
-
         for(uint32_t uViewIndex = 0; uViewIndex < pl_sb_size(ptScene->sbptViews); uViewIndex++)
         {
             plView* ptView = ptScene->sbptViews[uViewIndex];
-
-            if(ptScene->tFlags & PL_RENDERER_SCENE_FLAGS_SKY_LUTS_DIRTY)
-            {
-                pl__renderer_view_create_sky_luts_textures(ptView);
-                pl__renderer_view_update_sky_luts_bindgroups(ptView);
-            }
 
             // this frame slot's pick pass has finished on the GPU; read its result
             if(ptView->tPicking.abReadbackPending[uFrameIdx])
@@ -3962,8 +3980,6 @@ pl_renderer_begin_frame(void)
                 PL_PROFILE_END_SAMPLE(gptProfile, 0);
             }
         }
-
-        ptScene->tFlags &= ~PL_RENDERER_SCENE_FLAGS_SKY_LUTS_DIRTY;
     }
 
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
