@@ -5861,7 +5861,7 @@ pl__cloud_ensure_low_resolution(plView* ptView)
 static void
 pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
 {
-    pl__cloud_ensure_low_resolution(ptView);
+    // Resources are ready; history acceptance and advancement follow this recording.
     plScene* ptScene = ptView->ptParentScene;
     const uint32_t uFrame = gptGfx->get_current_frame_index();
     const uint32_t uCurrent = ptView->tClouds.uHistoryIndex;
@@ -6113,25 +6113,9 @@ pl__cloud_probe_composite(plScene* ptScene, plEnvironmentProbeData* ptProbe, plE
 }
 
 static void
-pl__render_view_cloud_pass(plView* ptView, plCommandBuffer* ptPostCmdBuffer)
+pl__cloud_render_full_resolution(plView* ptView, plCommandBuffer* ptPostCmdBuffer)
 {
-    plRenderEnvironment* ptCloudEnvironment = gptAsset->get_data(ptView->ptParentScene->tEnvironment);
-    if(ptView->ptParentScene->tSceneData.tCloudLayer.x <= 0.0f ||
-       ptView->ptParentScene->tSceneData.tCloudLayer.w <= 0.0f ||
-       ptView->tTargetSize.x <= 0.0f || ptView->tTargetSize.y <= 0.0f)
-    {
-        pl__cloud_release_low_resolution(ptView);
-        return;
-    }
-    if(ptCloudEnvironment->uCloudResolutionDivisor >= 2)
-    {
-        PL_RENDERER_STAT("renderer / cloud low resolution views", 1);
-        pl__cloud_render_half_resolution(ptView, ptPostCmdBuffer);
-        return;
-    }
-    PL_RENDERER_STAT("renderer / cloud full resolution views", 1);
-    PL_RENDERER_STAT("renderer / cloud integration pixels", (double)ptView->tTargetSize.x * ptView->tTargetSize.y);
-    pl__cloud_release_low_resolution(ptView);
+    // Full-resolution recording only; the caller releases half-resolution resources.
     plDevice*      ptDevice  = gptData->ptDevice;
     plScene*       ptScene   = ptView->ptParentScene;
 

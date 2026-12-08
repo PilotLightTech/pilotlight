@@ -3198,7 +3198,22 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
         if(bSSGI)
             pl__render_view_ssgi_pass(ptView, ptSceneCmdBuffer);
         if(bClouds)
-            pl__render_view_cloud_pass(ptView, ptSceneCmdBuffer);
+        {
+            const plRenderEnvironment* ptCloudEnvironment = gptAsset->get_data(ptScene->tEnvironment);
+            if(ptCloudEnvironment->uCloudResolutionDivisor >= 2)
+            {
+                PL_RENDERER_STAT("renderer / cloud low resolution views", 1);
+                pl__cloud_ensure_low_resolution(ptView);
+                pl__cloud_render_half_resolution(ptView, ptSceneCmdBuffer);
+            }
+            else
+            {
+                PL_RENDERER_STAT("renderer / cloud full resolution views", 1);
+                PL_RENDERER_STAT("renderer / cloud integration pixels", (double)ptView->tTargetSize.x * ptView->tTargetSize.y);
+                pl__cloud_release_low_resolution(ptView);
+                pl__cloud_render_full_resolution(ptView, ptSceneCmdBuffer);
+            }
+        }
         gptGfx->consumer_barrier(ptSceneCmdBuffer, PL_PIPELINE_STAGE_COMPUTE, PL_PIPELINE_STAGE_VERTEX | PL_PIPELINE_STAGE_FRAGMENT, PL_BARRIER_SCOPE_ALL);
         gptGfx->begin_render_pass(ptSceneCmdBuffer, &tForwardRenderInfo, NULL);
         gptGfx->set_depth_bias(ptSceneCmdBuffer, 0.0f, 0.0f, 0.0f);
