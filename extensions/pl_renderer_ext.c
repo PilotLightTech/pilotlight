@@ -635,7 +635,11 @@ pl_renderer_create_scene(const plSceneDesc* ptInit)
     gptFreeList->create((uint64_t)ptScene->uShadowInstanceCapacity, 1, &ptScene->tInstanceFreelist);
 
     ptScene->tInit = tInit;
-    ptScene->ptShaderLibrary = gptShaderLibrary->create_library();
+
+    const bool bRegisterShaders = gptData->ptShaderLibrary == NULL;
+    if(bRegisterShaders)
+        gptData->ptShaderLibrary = gptShaderLibrary->create_library();
+    ptScene->ptShaderLibrary = gptData->ptShaderLibrary;
 
     ptScene->tEnvironment = gptAsset->load("/assets/environments/skybox.plenvironment");
     ptScene->tSettings = gptAsset->load("/assets/settings/default.plrenderer");
@@ -647,13 +651,17 @@ pl_renderer_create_scene(const plSceneDesc* ptInit)
     ptScene->pcName = "unnamed scene";
     ptScene->tInternalFlags = PL_SCENE_INTERNAL_FLAG_ACTIVE | PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY;
 
-    pl__renderer_scene_create_bindgroup_layouts(ptScene);
+    // Only the first scene registers into the shared library (see plRendererData).
+    if(bRegisterShaders)
+    {
+        pl__renderer_scene_create_bindgroup_layouts(ptScene);
+        pl__renderer_scene_create_shaders(ptScene);
+        pl__renderer_scene_create_compute_shaders(ptScene);
+    }
 
     ptScene->tViewBGLayout = gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, "view");
     ptScene->tShadowGlobalBGLayout = gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, "shadow");
 
-    pl__renderer_scene_create_shaders(ptScene);
-    pl__renderer_scene_create_compute_shaders(ptScene);
     pl__renderer_load_shaders(ptScene);
 
     ptScene->uShadowAtlasResolution = ptInit->uShadowAtlasResolution;
@@ -1273,7 +1281,6 @@ pl_renderer_destroy_scene(plScene* ptScene)
     pl_hm_free(&ptScene->tCubeTextureIndexHashmap);
     pl_hm_free(&ptScene->tInstanceHashmap);
 
-    gptShaderLibrary->cleanup_library(ptScene->ptShaderLibrary);
     gptFreeList->cleanup(&ptScene->tMaterialFreeList);
     gptFreeList->cleanup(&ptScene->tIndexBufferFreeList);
     gptFreeList->cleanup(&ptScene->tVertexBufferFreeList);
@@ -1376,6 +1383,8 @@ pl_renderer_cleanup(void)
     gptGfx->cleanup_draw_stream(&gptData->tDrawStream);
 
     pl_sb_free(gptData->sbptScenes);
+    if(gptData->ptShaderLibrary)
+        gptShaderLibrary->cleanup_library(gptData->ptShaderLibrary);
     gptStage->cleanup();
     gptGfx->flush_device(gptData->ptDevice);
 
@@ -1409,7 +1418,9 @@ pl_renderer_editor_reload_scene_shaders(plScene* ptScene)
     pl__renderer_scene_create_shaders(ptScene);
     pl__renderer_scene_create_compute_shaders(ptScene);
 
-    pl__renderer_load_shaders(ptScene);
+    // The library is shared, so every scene's cached handles must be refreshed.
+    for(uint32_t i = 0; i < pl_sb_size(gptData->sbptScenes); i++)
+        pl__renderer_load_shaders(gptData->sbptScenes[i]);
 
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
 }

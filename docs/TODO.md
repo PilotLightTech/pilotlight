@@ -8,7 +8,7 @@
 
 ## Improvements
 - [ ] Renderer: lazily load shaders
-- [ ] Shader Library: spirv caches & hash system
+- [x] Shader Library: spirv caches & hash system
 - [ ] Renderer: level of detail support
 - [ ] Renderer: probe schedules
 - [ ] Renderer: cloud formations & high level clouds

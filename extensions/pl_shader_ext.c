@@ -73,6 +73,8 @@ static spvc_context tSpirvCtx;
 #endif
 #endif
 
+#define PL_SHADER_CACHE_VERSION 1
+
 typedef struct _plShaderContext
 {
     plTempAllocator tTempAllocator;
@@ -83,6 +85,17 @@ typedef struct _plShaderContext
     uint64_t        uLogChannel;
 
     plStringRepository* ptStringRepo;
+
+    // Modules loaded this session, by cache key (see pl__shader_cache_key). Code is
+    // owned by sbptShaderBytecodeCache or the SPIR-V Cross context.
+    plHashMap64     tModuleHashmap;
+    plShaderModule* sbtModules;
+
+    #ifndef PL_OFFLINE_SHADERS_ONLY
+    // Created on first compile and kept: releasing the last shaderc compiler shuts
+    // glslang down, and reinitializing it costs ~50 ms per compile.
+    shaderc_compiler_t tCompiler;
+    #endif
 } plShaderContext;
 
 static plShaderContext* gptShaderCtx = NULL;
@@ -153,6 +166,126 @@ pl_spvc_error_callback(void* pUserData, const char* pcError)
 }
 
 #endif
+
+// Finds the source in the option directories (allocated from tTempAllocator2);
+// falls back to the name itself. NULL when neither exists.
+static const char*
+pl__shader_locate(const char* pcShader, const plShaderOptions* ptOptions)
+{
+    for(uint32_t i = 0; i < ptOptions->_uDirectoriesCount; i++)
+    {
+        const char* pcLocatedShader = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator2, "%s%s", ptOptions->apcDirectories[i], pcShader);
+        if(gptVfs->does_file_exist(pcLocatedShader))
+            return pcLocatedShader;
+    }
+    return gptVfs->does_file_exist(pcShader) ? pcShader : NULL;
+}
+
+#ifndef PL_CPU_BACKEND
+
+// Hashes everything that determines the compiled module: the source, every file it
+// #includes (resolved like pl_shaderc_include_resolve_fn), the macros, and the options
+// that change code generation. Includes inside inactive #if blocks are hashed too,
+// which only makes the key more conservative.
+static uint64_t
+pl__shader_cache_key(const char* pcLocatedShader, const char* pcEntryFunc, const plShaderOptions* ptOptions)
+{
+    const int iVersion = PL_SHADER_CACHE_VERSION;
+    const plShaderFlags tOutputFlags = ptOptions->eFlags & (PL_SHADER_FLAGS_INCLUDE_DEBUG | PL_SHADER_FLAGS_METAL_OUTPUT | PL_SHADER_FLAGS_SPIRV_OUTPUT);
+    uint64_t uKey = pl_hm_hash(&iVersion, sizeof(iVersion), 0);
+    uKey = pl_hm_hash(&tOutputFlags, sizeof(tOutputFlags), uKey);
+    uKey = pl_hm_hash(&ptOptions->eOptimizationLevel, sizeof(ptOptions->eOptimizationLevel), uKey);
+    uKey = pl_hm_hash_str(pcEntryFunc, uKey);
+    for(uint32_t i = 0; i < PL_MAX_SHADER_MACRO_DEFINITIONS; i++)
+    {
+        if(ptOptions->atMacroDefinitions[i].pcName == NULL)
+            break;
+        uKey = pl_hm_hash_str(ptOptions->atMacroDefinitions[i].pcName, uKey);
+        uKey = pl_hm_hash_str(ptOptions->atMacroDefinitions[i].pcValue, uKey);
+    }
+
+    // breadth-first over the include graph, each file once
+    const char** sbpcFiles = NULL;
+    pl_sb_push(sbpcFiles, pcLocatedShader);
+    for(uint32_t uFile = 0; uFile < pl_sb_size(sbpcFiles); uFile++)
+    {
+        size_t szSize = gptVfs->get_file_size_str(sbpcFiles[uFile]);
+        char* pcSource = PL_ALLOC(szSize + 1);
+        plVfsFileHandle tHandle = gptVfs->open_file(sbpcFiles[uFile], PL_VFS_FILE_MODE_READ);
+        gptVfs->read_file(tHandle, pcSource, &szSize);
+        gptVfs->close_file(tHandle);
+        pcSource[szSize] = 0;
+
+        uKey = pl_hm_hash_str(sbpcFiles[uFile], uKey);
+        uKey = pl_hm_hash(pcSource, szSize, uKey);
+
+        const char* pcNextLine = pcSource;
+        while(pcNextLine)
+        {
+            const char* pcCursor = pcNextLine;
+            pcNextLine = strchr(pcNextLine, '\n');
+            if(pcNextLine)
+                pcNextLine++;
+
+            while(*pcCursor == ' ' || *pcCursor == '\t')
+                pcCursor++;
+
+            if(*pcCursor++ != '#')
+                continue;
+
+            while(*pcCursor == ' ' || *pcCursor == '\t')
+                pcCursor++;
+
+            if(strncmp(pcCursor, "include", 7) != 0)
+                continue;
+
+            pcCursor += 7;
+
+            while(*pcCursor == ' ' || *pcCursor == '\t')
+                pcCursor++;
+
+            if(*pcCursor != '"' && *pcCursor != '<')
+                continue;
+
+            const char cClose = *pcCursor == '"' ? '"' : '>';
+            const char* pcNameStart = ++pcCursor;
+
+            while(*pcCursor && *pcCursor != cClose && *pcCursor != '\n')
+                pcCursor++;
+
+            if(*pcCursor != cClose)
+                continue;
+
+            const char* pcName = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator, "%.*s", (int)(pcCursor - pcNameStart), pcNameStart);
+            for(uint32_t i = 0; i < ptOptions->_uIncludeDirectoriesCount; i++)
+            {
+                const char* pcPath = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator, "%s%s", ptOptions->apcIncludeDirectories[i], pcName);
+                if(!gptVfs->does_file_exist(pcPath))
+                    continue;
+                bool bSeen = false;
+                for(uint32_t j = 0; j < pl_sb_size(sbpcFiles); j++)
+                {
+                    if(pl_str_equal(sbpcFiles[j], pcPath))
+                    {
+                        bSeen = true;
+                        break;
+                    }
+                }
+                if(!bSeen)
+                {
+                    pl_sb_push(sbpcFiles, pcPath);
+                }
+                break;
+            }
+        }
+        PL_FREE(pcSource);
+    }
+    pl_sb_free(sbpcFiles);
+    pl_temp_allocator_reset(&gptShaderCtx->tTempAllocator);
+    return uKey;
+}
+
+#endif // PL_CPU_BACKEND
 
 void
 pl_shader_cleanup(void)
@@ -497,7 +630,9 @@ pl_shader_compile_glsl(const char* pcShader, const char* pcEntryFunc, plShaderOp
     PL_LOG_DEBUG_F(gptLog, gptShaderCtx->uLogChannel, "try to compile: \"%s\"", pcShader);
 
     #ifndef PL_OFFLINE_SHADERS_ONLY
-    shaderc_compiler_t tCompiler = shaderc_compiler_initialize();
+    if(gptShaderCtx->tCompiler == NULL)
+        gptShaderCtx->tCompiler = shaderc_compiler_initialize();
+    shaderc_compiler_t tCompiler = gptShaderCtx->tCompiler;
     shaderc_compile_options_t tShaderRcOptions = shaderc_compile_options_initialize();
 
     if(ptOptions && ptOptions != &gptShaderCtx->tDefaultShaderOptions)
@@ -526,28 +661,15 @@ pl_shader_compile_glsl(const char* pcShader, const char* pcEntryFunc, plShaderOp
     if(ptOptions == NULL)
         ptOptions = &gptShaderCtx->tDefaultShaderOptions;
 
-    const char* pcLocatedShader = NULL;
-
-    for(uint32_t i = 0; i < ptOptions->_uDirectoriesCount; i++)
-    {
-        pcLocatedShader = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator2, "%s%s", ptOptions->apcDirectories[i], pcShader);
-        if(gptVfs->does_file_exist(pcLocatedShader))
-        {
-            PL_LOG_DEBUG_F(gptLog, gptShaderCtx->uLogChannel, "found shader: \"%s\"", pcLocatedShader);
-            break;
-        }
-        pcLocatedShader = NULL;
-    }
-
+    const char* pcLocatedShader = pl__shader_locate(pcShader, ptOptions);
     if(pcLocatedShader == NULL)
-        pcLocatedShader = pcShader;
-
-    if(!gptVfs->does_file_exist(pcLocatedShader))
     {
-        PL_LOG_WARN_F(gptLog, gptShaderCtx->uLogChannel, "shader not found: \"%s\"", pcLocatedShader);
+        PL_LOG_WARN_F(gptLog, gptShaderCtx->uLogChannel, "shader not found: \"%s\"", pcShader);
+        shaderc_compile_options_release(tShaderRcOptions);
         pl_temp_allocator_reset(&gptShaderCtx->tTempAllocator2);
         return tModule;
     }
+    PL_LOG_DEBUG_F(gptLog, gptShaderCtx->uLogChannel, "found shader: \"%s\"", pcLocatedShader);
         
     // Metal argument buffers use the complete engine bind-group layout.
     // Keep inactive bindings through SPIR-V optimization so SPIRV-Cross can
@@ -645,9 +767,13 @@ pl_shader_compile_glsl(const char* pcShader, const char* pcEntryFunc, plShaderOp
         gptScreenLog->add_message_ex(0, 3.0, PL_COLOR_32_CYAN, 1.0f, "compiled: \"%s\"", pcShader);
         PL_LOG_INFO_F(gptLog, gptShaderCtx->uLogChannel, "compiled: \"%s\"", pcShader);
         tModule.szCodeSize = shaderc_result_get_length(tresult);
-        tModule.puCode = (uint8_t*)shaderc_result_get_bytes(tresult);
+        tModule.puCode = PL_ALLOC(tModule.szCodeSize);
+        memcpy(tModule.puCode, shaderc_result_get_bytes(tresult), tModule.szCodeSize);
+        pl_sb_push(gptShaderCtx->sbptShaderBytecodeCache, tModule.puCode);
         tModule.pcEntryFunc = pcEntryFunc;
     }
+    shaderc_result_release(tresult);
+    shaderc_compile_options_release(tShaderRcOptions);
 
     #ifdef PL_INCLUDE_SPIRV_CROSS
     if(ptOptions->eFlags & PL_SHADER_FLAGS_METAL_OUTPUT)
@@ -852,56 +978,68 @@ pl_shader_load_glsl(const char* pcShader, const char* pcEntryFunc, const char* p
         tModule.puCode = (uint8_t*)template_vert;
 
     #else
-    
-    const char* pcCacheFile = pcFile;
-    if(pcCacheFile == NULL)
+
+    const char* pcFileNameOnly = pl_str_get_file_name(pcShader, NULL, 0);
+    const char* pcExtension = "spv";
+    if(ptOptions->eFlags & PL_SHADER_FLAGS_METAL_OUTPUT)
+        pcExtension = "metal";
+    const bool bUseCache = !(ptOptions->eFlags & PL_SHADER_FLAGS_ALWAYS_COMPILE);
+
+    // An explicit file, or a precompiled module shipped beside the sources, is used as-is.
+    const char* pcPrecompiled = pcFile;
+    for(uint32_t i = 0; pcPrecompiled == NULL && i < ptOptions->_uDirectoriesCount; i++)
     {
-        // char acTempBuffer[1024] = {0};
-        const char* pcFileNameOnly = pl_str_get_file_name(pcShader, NULL, 0);
-
-        for(uint32_t i = 0; i < ptOptions->_uDirectoriesCount; i++)
+        const char* pcCandidate = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator2, "%s%s.%s", ptOptions->apcDirectories[i], pcFileNameOnly, pcExtension);
+        if(gptVfs->does_file_exist(pcCandidate))
+            pcPrecompiled = pcCandidate;
+    }
+    if(pcPrecompiled && bUseCache)
+    {
+        PL_LOG_DEBUG_F(gptLog, gptShaderCtx->uLogChannel, "precompiled shader found: \"%s\"", pcPrecompiled);
+        tModule = pl_shader_read_from_disk(pcPrecompiled, pcEntryFunc);
+        if(tModule.szCodeSize > 0)
         {
-            if(ptOptions->eFlags & PL_SHADER_FLAGS_METAL_OUTPUT)
-                pcCacheFile = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator2, "%s%s.metal", ptOptions->apcDirectories[i], pcFileNameOnly);
-            else
-                pcCacheFile = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator2, "%s%s.spv", ptOptions->apcDirectories[i], pcFileNameOnly);
-            if(gptVfs->does_file_exist(pcCacheFile))
-            {
-                PL_LOG_DEBUG_F(gptLog, gptShaderCtx->uLogChannel, "cached shader found: \"%s\"", pcCacheFile);
-                gptScreenLog->add_message_ex(0, 3.0, PL_COLOR_32_CYAN, 1.0f, "cached shader found: \"%s\"", pcCacheFile);
-                break;
-            }
-            else
-                pcCacheFile = NULL;
-
-        }
-
-        if(pcCacheFile == NULL)
-        {
-            PL_LOG_DEBUG_F(gptLog, gptShaderCtx->uLogChannel, "no cached shader found for: \"%s\"", pcFileNameOnly);
-            if(ptOptions->eFlags & PL_SHADER_FLAGS_METAL_OUTPUT)
-                pcCacheFile = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator2, "/cache/shaders/%s.metal", pcFileNameOnly);
-            else
-                pcCacheFile = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator2, "/cache/shaders/%s.spv", pcFileNameOnly);
+            pl_temp_allocator_reset(&gptShaderCtx->tTempAllocator2);
+            return tModule;
         }
     }
-    
-    // unless overridden, try to load precompiled shader
-    if(!(ptOptions->eFlags & PL_SHADER_FLAGS_ALWAYS_COMPILE))
-        tModule = pl_shader_read_from_disk(pcCacheFile, pcEntryFunc);
 
-    // no precompiled shader available, compile it ourselves
+    // Otherwise reuse a module from this session or from /cache/shaders, keyed on the
+    // source, its includes and the options, so edits and option changes miss the cache.
+    const char* pcLocatedShader = pl__shader_locate(pcShader, ptOptions);
+    if(pcLocatedShader == NULL)
+    {
+        tModule = pl_shader_compile_glsl(pcShader, pcEntryFunc, ptOptions); // reports the missing file
+        pl_temp_allocator_reset(&gptShaderCtx->tTempAllocator2);
+        return tModule;
+    }
+    const uint64_t uKey = pl__shader_cache_key(pcLocatedShader, pcEntryFunc, ptOptions);
+
+    uint64_t uModuleIndex = 0;
+    if(bUseCache && pl_hm_has_key_ex(&gptShaderCtx->tModuleHashmap, uKey, &uModuleIndex))
+    {
+        tModule = gptShaderCtx->sbtModules[uModuleIndex];
+        tModule.pcEntryFunc = pcEntryFunc;
+        pl_temp_allocator_reset(&gptShaderCtx->tTempAllocator2);
+        return tModule;
+    }
+
+    char acCacheFile[1024] = {0};
+    pl_snprintf(acCacheFile, sizeof(acCacheFile), "/cache/shaders/%s.%016llx.%s", pcFileNameOnly, (unsigned long long)uKey, pcExtension);
+    if(bUseCache && gptVfs->does_file_exist(acCacheFile))
+        tModule = pl_shader_read_from_disk(acCacheFile, pcEntryFunc);
+
     if(tModule.szCodeSize == 0)
     {
-        const char* pcFileNameOnly = pl_str_get_file_name(pcShader, NULL, 0);
-        if(ptOptions->eFlags & PL_SHADER_FLAGS_METAL_OUTPUT)
-            pcCacheFile = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator2, "/cache/shaders/%s.metal", pcFileNameOnly);
-        else
-            pcCacheFile = pl_temp_allocator_sprintf(&gptShaderCtx->tTempAllocator2, "/cache/shaders/%s.spv", pcFileNameOnly);
-
         tModule = pl_shader_compile_glsl(pcShader, pcEntryFunc, ptOptions);
         if(!(ptOptions->eFlags & PL_SHADER_FLAGS_NEVER_CACHE) && tModule.szCodeSize > 0)
-            pl_shader_write_to_disk(pcCacheFile, &tModule);
+            pl_shader_write_to_disk(acCacheFile, &tModule);
+    }
+
+    if(bUseCache && tModule.szCodeSize > 0)
+    {
+        pl_hm_insert(&gptShaderCtx->tModuleHashmap, uKey, pl_sb_size(gptShaderCtx->sbtModules));
+        pl_sb_push(gptShaderCtx->sbtModules, tModule);
     }
     #endif
     pl_temp_allocator_reset(&gptShaderCtx->tTempAllocator2);
@@ -941,6 +1079,10 @@ pl_load_shader_ext(plApiRegistryI* ptApiRegistry, bool bReload)
         gptShaderCtx = ptDataRegistry->get_data("plShaderContext");
 
         #ifndef PL_OFFLINE_SHADERS_ONLY
+        // The compiler belongs to the previous library's shaderc/glslang state; this
+        // library creates its own on the next compile.
+        gptShaderCtx->tCompiler = NULL;
+
         #ifdef PL_INCLUDE_SPIRV_CROSS
         tSpirvCtx = *(spvc_context*)ptDataRegistry->get_data("spvc_context");
         #endif
@@ -974,7 +1116,12 @@ pl_unload_shader_ext(plApiRegistryI* ptApiRegistry, bool bReload)
     #ifdef PL_INCLUDE_SPIRV_CROSS
     spvc_context_destroy(tSpirvCtx);
     #endif
+    if(gptShaderCtx->tCompiler)
+        shaderc_compiler_release(gptShaderCtx->tCompiler);
+    gptShaderCtx->tCompiler = NULL;
     #endif
+    pl_hm_free(&gptShaderCtx->tModuleHashmap);
+    pl_sb_free(gptShaderCtx->sbtModules);
     for(uint32_t i = 0; i < pl_sb_size(gptShaderCtx->sbptShaderBytecodeCache); i++)
     {
         PL_FREE(gptShaderCtx->sbptShaderBytecodeCache[i]);

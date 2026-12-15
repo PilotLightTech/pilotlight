@@ -661,7 +661,7 @@ typedef struct _plScene
     plSceneInternalFlags tInternalFlags;
     plComponentLibrary*  ptComponentLibrary;
     plView**             sbptViews; // child views
-    plShaderLibrary*     ptShaderLibrary;
+    plShaderLibrary*     ptShaderLibrary; // borrowed from plRendererData; shared by all scenes
     bool                 bMultiViewport;
 
     // bind group layouts
@@ -949,6 +949,11 @@ typedef struct _plRendererData
     plTextureHandle tDummyTextureCube;
 
     plScene** sbptScenes;
+
+    // Shaders, bind group layouts and pipeline variants depend only on the device and
+    // the attachment formats above, so all scenes share one library. Created with the
+    // first scene and kept until cleanup, so later scenes reuse existing pipelines.
+    plShaderLibrary* ptShaderLibrary;
 
     // Serial recording scratch shared by all scenes, views and captures
     plDrawStream tDrawStream;

@@ -8104,7 +8104,7 @@ pl__renderer_scene_create_compute_shaders(plScene* ptScene)
         },
         .eFlags = PL_SHADER_FLAGS_AUTO_OUTPUT
             #ifdef PL_CONFIG_DEBUG
-                | PL_SHADER_FLAGS_INCLUDE_DEBUG | PL_SHADER_FLAGS_ALWAYS_COMPILE
+                | PL_SHADER_FLAGS_INCLUDE_DEBUG
             #endif
 
     };
@@ -8473,7 +8473,7 @@ pl__renderer_scene_create_shaders(plScene* ptScene)
         },
         .eFlags = PL_SHADER_FLAGS_AUTO_OUTPUT
             #ifdef PL_CONFIG_DEBUG
-                | PL_SHADER_FLAGS_INCLUDE_DEBUG | PL_SHADER_FLAGS_ALWAYS_COMPILE
+                | PL_SHADER_FLAGS_INCLUDE_DEBUG
             #endif
 
     };
@@ -11242,7 +11242,7 @@ pl__renderer_load_shaders(plScene* ptScene)
         },
         .eFlags = PL_SHADER_FLAGS_AUTO_OUTPUT
             #ifdef PL_CONFIG_DEBUG
-                | PL_SHADER_FLAGS_INCLUDE_DEBUG | PL_SHADER_FLAGS_ALWAYS_COMPILE
+                | PL_SHADER_FLAGS_INCLUDE_DEBUG
             #endif
 
     };
