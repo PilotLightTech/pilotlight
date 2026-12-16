@@ -2324,7 +2324,7 @@ pl__graphics_change_texture_role(plCommandBuffer* ptCmdBuffer, plTextureHandle t
     if(tOldRole == PL_TEXTURE_USAGE_STORAGE && tOldAccess == PL_PASS_RESOURCE_ACCESS_WRITE)
     {
         
-        tBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        tBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
         tBarrier.srcAccessMask |= VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
         tBarrier.srcStageMask |= VK_PIPELINE_STAGE_2_RESOLVE_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         bPreviousConfigValid = true;  
