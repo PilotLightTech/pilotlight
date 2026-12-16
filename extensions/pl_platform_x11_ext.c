@@ -375,7 +375,14 @@ pl_window_create(plWindowDesc tDesc, plWindow** pptWindowOut)
     *pptWindowOut = ptWindow;
 
     if(gptPlatformExtCtx->ptMainWindow == NULL)
+    {
         gptPlatformExtCtx->ptMainWindow = ptWindow;
+
+        // ConfigureNotify only reports size changes, so a window that opens at its
+        // requested size would otherwise leave the viewport at its default (as win32/macos do)
+        gptIO->tMainViewportSize = (plVec2){(float)tDesc.uWidth, (float)tDesc.uHeight};
+        gptIO->bViewportSizeChanged = true;
+    }
     return PL_WINDOW_RESULT_SUCCESS;
 }
 
