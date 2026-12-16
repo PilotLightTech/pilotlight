@@ -47,7 +47,7 @@ extern "C" {
 // [SECTION] apis
 //-----------------------------------------------------------------------------
 
-#define plMaterialI_version {0, 2, 0}
+#define plMaterialI_version {0, 3, 0}
 
 //-----------------------------------------------------------------------------
 // [SECTION] includes
@@ -243,13 +243,15 @@ typedef struct _plMaterialTexture
     float         fRotation;
 } plMaterialTexture;
 
+#define PL_MATERIAL_MAX_FFT_CASCADES 3
+
 typedef struct _plMaterialWater
 {
     plWaterWaveMode iWaveMode;            // PL_WATER_WAVE_MODE_*; default swell for older materials
-    int             iFftResolution;       // 64, 128 or 256
+    int             iFftResolution;       // 64, 128 or 256 per cascade
     int             iFftSeed;             // deterministic spectrum
     float           fGerstnerSteepness;   // gerstner_steepness
-    float           fFftPatchSize;        // fft_patch_size
+    float           fFftPatchSize;        // fft_patch_size of the shortest cascade
     float           fFftHeight;           // fft_height_limit
     float           fFftWindSpeed;        // fft_wind_speed
     float           fFftWindHeading;      // fft_wind_heading_degrees
@@ -300,6 +302,10 @@ typedef struct _plMaterialWater
     float           fFoamGreen;           // foam_green, default 0.9
     float           fFoamBlue;            // foam_blue, default 0.88
     float           fDebugView;           // debug_view, default 0
+    int             iFftCascades;         // fft_cascades, 1 (default) to 3
+    float           fCompressionStart;    // compression_start, fractional area loss for FFT whitecaps
+    float           fCompressionFull;     // compression_full, fractional area loss for full coverage
+    float           fFoamHalfLife;        // foam_half_life in FFT seconds, 0 disables history
 } plMaterialWater;
 
 typedef struct _plMaterial

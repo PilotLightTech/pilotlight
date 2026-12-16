@@ -41,8 +41,10 @@ void main()
             vec2 k = vec2(int(reversed) < int(n/2u) ? int(reversed) : int(reversed)-int(n), int(row) < int(n/2u) ? int(row) : int(row)-int(n));
             k /= max(length(k), 1.0);
             heightField[lane] = h;
-            xField[lane] = vec2(h.y, -h.x) * k.x;
-            zField[lane] = vec2(h.y, -h.x) * k.y;
+            // Positive-phase inverse FFT: +i*k/|k| moves water toward crests.
+            // The horizontal Jacobian then falls below one at compression.
+            xField[lane] = vec2(-h.y, h.x) * k.x;
+            zField[lane] = vec2(-h.y, h.x) * k.y;
         }
         else
         {

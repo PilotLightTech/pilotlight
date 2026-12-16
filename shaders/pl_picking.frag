@@ -2,7 +2,7 @@
 #extension GL_ARB_separate_shader_objects : enable
 precision mediump float;
 
-layout(std140, set = 1, binding = 0) buffer _tBufferOut0{
+layout(std140, set = 2, binding = 0) buffer _tBufferOut0{
     uint uID;
     float fDepth;
 } tResultOut;

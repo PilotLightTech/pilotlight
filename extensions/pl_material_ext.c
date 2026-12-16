@@ -121,6 +121,12 @@ pl_material_sanitize(plMaterial tMaterial)
     tMaterial.tWater.fFoamGreen = tMaterial.tWater.fFoamGreen != tMaterial.tWater.fFoamGreen ? 0.9f : (tMaterial.tWater.fFoamGreen < 0.0f ? 0.0f : (tMaterial.tWater.fFoamGreen > 1.0f ? 1.0f : tMaterial.tWater.fFoamGreen));
     tMaterial.tWater.fFoamBlue = tMaterial.tWater.fFoamBlue != tMaterial.tWater.fFoamBlue ? 0.88f : (tMaterial.tWater.fFoamBlue < 0.0f ? 0.0f : (tMaterial.tWater.fFoamBlue > 1.0f ? 1.0f : tMaterial.tWater.fFoamBlue));
     tMaterial.tWater.fDebugView = tMaterial.tWater.fDebugView != tMaterial.tWater.fDebugView ? 0.0f : (tMaterial.tWater.fDebugView < 0.0f ? 0.0f : (tMaterial.tWater.fDebugView > 8.0f ? 8.0f : tMaterial.tWater.fDebugView));
+    // Compression is fractional horizontal area loss. Keep smoothstep edges distinct.
+    plMaterialWater* ptWater = &tMaterial.tWater;
+    ptWater->fCompressionFull = isnan(ptWater->fCompressionFull) ? 0.22f : fminf(1.0f, fmaxf(0.0001f, ptWater->fCompressionFull));
+    ptWater->fCompressionStart = isnan(ptWater->fCompressionStart) ? 0.025f : fmaxf(0.0f, ptWater->fCompressionStart);
+    ptWater->fCompressionStart = fminf(ptWater->fCompressionStart, ptWater->fCompressionFull - 0.0001f);
+    ptWater->fFoamHalfLife = isnan(ptWater->fFoamHalfLife) ? 0.65f : fminf(60.0f, fmaxf(0.0f, ptWater->fFoamHalfLife));
     // Keep fade intervals ordered and wide enough for float precision.
     if(tMaterial.tWater.fCrestFull < -0.9999f)
         tMaterial.tWater.fCrestFull = -0.9999f;
@@ -134,6 +140,10 @@ pl_material_sanitize(plMaterial tMaterial)
         tMaterial.tWater.fSlopeStart = tMaterial.tWater.fSlopeFull - 0.0001f;
     tMaterial.tWater.fDebugView = (float)(int)tMaterial.tWater.fDebugView;
     tMaterial.tWater.iWaveMode = tMaterial.tWater.iWaveMode < 0 || tMaterial.tWater.iWaveMode > 2 ? 0 : tMaterial.tWater.iWaveMode;
+    if(tMaterial.tWater.iFftCascades < 1)
+        tMaterial.tWater.iFftCascades = 1;
+    if(tMaterial.tWater.iFftCascades > PL_MATERIAL_MAX_FFT_CASCADES)
+        tMaterial.tWater.iFftCascades = PL_MATERIAL_MAX_FFT_CASCADES;
     tMaterial.tWater.iFftResolution = tMaterial.tWater.iFftResolution <= 64 ? 64 : (tMaterial.tWater.iFftResolution <= 128 ? 128 : 256);
     tMaterial.tWater.fGerstnerSteepness = tMaterial.tWater.fGerstnerSteepness != tMaterial.tWater.fGerstnerSteepness ? 0.65f : (tMaterial.tWater.fGerstnerSteepness < 0.0f ? 0.0f : (tMaterial.tWater.fGerstnerSteepness > 0.95f ? 0.95f : tMaterial.tWater.fGerstnerSteepness));
     tMaterial.tWater.fFftPatchSize = tMaterial.tWater.fFftPatchSize != tMaterial.tWater.fFftPatchSize ? 4096.0f : (tMaterial.tWater.fFftPatchSize < 0.1f ? 0.1f : (tMaterial.tWater.fFftPatchSize > 1000000.0f ? 1000000.0f : tMaterial.tWater.fFftPatchSize));
@@ -149,6 +159,7 @@ pl_material_sanitize(plMaterial tMaterial)
 
 static const plMaterialWater gtMaterialWaterDefault = {
     .iFftResolution = 128,
+    .iFftCascades = 1,
     .iFftSeed = 1,
     .fGerstnerSteepness = 0.65f,
     .fFftPatchSize = 4096.0f,
@@ -176,6 +187,9 @@ static const plMaterialWater gtMaterialWaterDefault = {
     .fShoreRayStart = 24.0f,
     .fShoreRayEnd = 48.0f,
     .fWhitecapStrength = 0.75f,
+    .fCompressionStart = 0.025f,
+    .fCompressionFull = 0.22f,
+    .fFoamHalfLife = 0.65f,
     .fCrestStart = 0.9f,
     .fCrestFull = 1.0f,
     .fSlopeStart = 0.008f,
@@ -287,6 +301,7 @@ pl__material_serialize(const char* pcName, const void* pMaterial, plAssetEncodin
         const char* apcWaveModes[] = {"swell", "gerstner", "fft"};
         gptJson->add_string_member(ptWater, "wave_mode", apcWaveModes[tWater.iWaveMode]);
         gptJson->add_int_member(ptWater, "fft_resolution", tWater.iFftResolution);
+        gptJson->add_int_member(ptWater, "fft_cascades", tWater.iFftCascades);
         gptJson->add_int_member(ptWater, "fft_seed", tWater.iFftSeed);
         gptJson->add_float_member(ptWater, "gerstner_steepness", tWater.fGerstnerSteepness);
         gptJson->add_float_member(ptWater, "fft_patch_size", tWater.fFftPatchSize);
@@ -314,6 +329,9 @@ pl__material_serialize(const char* pcName, const void* pMaterial, plAssetEncodin
         gptJson->add_float_member(ptWater, "shore_ray_fade_start", tWater.fShoreRayStart);
         gptJson->add_float_member(ptWater, "shore_ray_fade_end", tWater.fShoreRayEnd);
         gptJson->add_float_member(ptWater, "whitecap_strength", tWater.fWhitecapStrength);
+        gptJson->add_float_member(ptWater, "compression_start", tWater.fCompressionStart);
+        gptJson->add_float_member(ptWater, "compression_full", tWater.fCompressionFull);
+        gptJson->add_float_member(ptWater, "foam_half_life", tWater.fFoamHalfLife);
         gptJson->add_float_member(ptWater, "crest_start", tWater.fCrestStart);
         gptJson->add_float_member(ptWater, "crest_full", tWater.fCrestFull);
         gptJson->add_float_member(ptWater, "slope_start", tWater.fSlopeStart);
@@ -539,6 +557,7 @@ pl__material_deserialize(const char* pcName, void* pMaterial)
         gptJson->string_member(ptWater, "wave_mode", acWaveMode, 32);
         tWater.iWaveMode = strcmp(acWaveMode, "fft") == 0 ? PL_WATER_WAVE_MODE_FFT : (strcmp(acWaveMode, "gerstner") == 0 ? PL_WATER_WAVE_MODE_GERSTNER : PL_WATER_WAVE_MODE_SWELL);
         tWater.iFftResolution = gptJson->int_member(ptWater, "fft_resolution", tWater.iFftResolution);
+        tWater.iFftCascades = gptJson->int_member(ptWater, "fft_cascades", tWater.iFftCascades);
         tWater.iFftSeed = gptJson->int_member(ptWater, "fft_seed", tWater.iFftSeed);
         tWater.fGerstnerSteepness = gptJson->float_member(ptWater, "gerstner_steepness", tWater.fGerstnerSteepness);
         tWater.fFftPatchSize = gptJson->float_member(ptWater, "fft_patch_size", tWater.fFftPatchSize);
@@ -566,6 +585,9 @@ pl__material_deserialize(const char* pcName, void* pMaterial)
         tWater.fShoreRayStart = gptJson->float_member(ptWater, "shore_ray_fade_start", tWater.fShoreRayStart);
         tWater.fShoreRayEnd = gptJson->float_member(ptWater, "shore_ray_fade_end", tWater.fShoreRayEnd);
         tWater.fWhitecapStrength = gptJson->float_member(ptWater, "whitecap_strength", tWater.fWhitecapStrength);
+        tWater.fCompressionStart = gptJson->float_member(ptWater, "compression_start", tWater.fCompressionStart);
+        tWater.fCompressionFull = gptJson->float_member(ptWater, "compression_full", tWater.fCompressionFull);
+        tWater.fFoamHalfLife = gptJson->float_member(ptWater, "foam_half_life", tWater.fFoamHalfLife);
         tWater.fCrestStart = gptJson->float_member(ptWater, "crest_start", tWater.fCrestStart);
         tWater.fCrestFull = gptJson->float_member(ptWater, "crest_full", tWater.fCrestFull);
         tWater.fSlopeStart = gptJson->float_member(ptWater, "slope_start", tWater.fSlopeStart);

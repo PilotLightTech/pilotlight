@@ -549,9 +549,10 @@ pl_asset_tools_show_assets(bool* bValue)
                             }
                             gptUI->end_combo();
                         }
+                        gptUI->slider_int("FFT cascades", &ptWaterSettings->iFftCascades, 1, PL_MATERIAL_MAX_FFT_CASCADES, 0);
                         gptUI->input_int("FFT seed", &ptWaterSettings->iFftSeed, 0);
                         gptUI->input_float("gerstner steepness", &ptWaterSettings->fGerstnerSteepness, "%g", 0);
-                        gptUI->input_float("fft patch size", &ptWaterSettings->fFftPatchSize, "%g", 0);
+                        gptUI->input_float("fft patch size (finest)", &ptWaterSettings->fFftPatchSize, "%g", 0);
                         gptUI->input_float("fft height limit", &ptWaterSettings->fFftHeight, "%g", 0);
                         gptUI->input_float("fft wind speed", &ptWaterSettings->fFftWindSpeed, "%g", 0);
                         gptUI->input_float("fft wind heading degrees", &ptWaterSettings->fFftWindHeading, "%g", 0);
@@ -584,8 +585,14 @@ pl_asset_tools_show_assets(bool* bValue)
                         gptUI->input_float("crest start", &ptWaterSettings->fCrestStart, "%g", 0);
                         gptUI->input_float("crest full", &ptWaterSettings->fCrestFull, "%g", 0);
                         gptUI->input_float("slope start", &ptWaterSettings->fSlopeStart, "%g", 0);
-                        gptUI->separator_text("Surface and foam");
                         gptUI->input_float("slope full", &ptWaterSettings->fSlopeFull, "%g", 0);
+                        if(ptWaterSettings->iWaveMode == PL_WATER_WAVE_MODE_FFT)
+                        {
+                            gptUI->input_float("compression start", &ptWaterSettings->fCompressionStart, "%g", 0);
+                            gptUI->input_float("compression full", &ptWaterSettings->fCompressionFull, "%g", 0);
+                            gptUI->input_float("foam half-life (seconds)", &ptWaterSettings->fFoamHalfLife, "%g", 0);
+                        }
+                        gptUI->separator_text("Surface and foam");
                         gptUI->input_float("minimum roughness", &ptWaterSettings->fMinRoughness, "%g", 0);
                         gptUI->input_float("foam roughness", &ptWaterSettings->fFoamRoughness, "%g", 0);
                         gptUI->input_float("foam normal flatten", &ptWaterSettings->fFoamNormalFlatten, "%g", 0);

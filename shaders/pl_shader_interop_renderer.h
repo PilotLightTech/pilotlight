@@ -43,6 +43,7 @@ Index of this file:
 // [SECTION] defines
 //-----------------------------------------------------------------------------
 
+#define PL_WATER_CLIPMAP_RADIUS 32 // cells from center to edge, must be even
 #define PL_MAX_DECALS 64
 #define PL_MAX_LIGHTS 100
 #define PL_CLUSTER_X 16
@@ -91,6 +92,7 @@ PL_BEGIN_ENUM(plSceneFlags)
     PL_ENUM_ITEM(PL_SCENE_FLAG_SUN_CONTACT_SHADOWS,  1 << 7)
     PL_ENUM_ITEM(PL_SCENE_FLAG_NO_DIFFUSE_PROBES,    1 << 8)
     PL_ENUM_ITEM(PL_SCENE_FLAG_NO_REFLECTION_PROBES, 1 << 9)
+    PL_ENUM_ITEM(PL_SCENE_FLAG_AERIAL_PERSPECTIVE,   1 << 10)
 PL_END_ENUM
 
 PL_BEGIN_ENUM(plObjectShaderFlags)
@@ -264,7 +266,7 @@ PL_BEGIN_STRUCT(plGpuDynForwardData)
     int  iDirectionLightCount;
     // ~~~~~~~~~~~~~~~~16 bytes (offset 16)~~~~~~~~~~~~~~~~
 
-    int _iUnused0;
+    float fWaterClipmapStep;
     int _iUnused1;
     int _iUnused2;
     int iObjectShaderFlags;
@@ -359,7 +361,7 @@ PL_BEGIN_STRUCT(plGpuSceneData)
 
     // x = maximum aerial distance in atmosphere units
     // y = depth exponent
-    // z = world-to-atmosphere scale
+    // z = samples per slice
     // w = sun intensity
     vec4 tAerialInfo;
     // ~~~~~~~~~~~~~~~~16 bytes (offset 192)~~~~~~~~~~~~~~~~
@@ -431,7 +433,7 @@ PL_BEGIN_STRUCT(plGpuViewData)
     float fAspectRatio;
     int iContactShadowDepthIndex;
     int iTransmissionDepthIndex;
-    float _fUnused2;
+    int iSkyViewLutIndex; // current view, -1 for non-atmospheric skies
     // ~~~~~~~~~~~~~~~~16 bytes (offset 288)~~~~~~~~~~~~~~~~
     
     int iTransmissionFrameBufferIndex;
@@ -716,8 +718,8 @@ PL_END_STRUCT(plGpuDynPost)
 PL_BEGIN_STRUCT(plGpuDynPick)
 
     uint uID;
-    uint _unused0;
-    uint _unused1;
+    float fWaterClipmapStep;
+    int iMaterialIndex;
     uint _unused2;
     // ~~~~~~~~~~~~~~~~16 bytes (offset 0)~~~~~~~~~~~~~~~~
 
@@ -900,35 +902,43 @@ PL_END_STRUCT(plShadowInstanceBufferData)
 // [SECTION] materials
 //-----------------------------------------------------------------------------
 
-PL_BEGIN_STRUCT(plGpuWater)
-    vec4 tWaves; // mode, Gerstner steepness, FFT height bound, choppiness
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 0)~~~~~~~~~~~~~~~~
-    vec4 tOcean; // texture index, patch length, resolution, unused
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 16)~~~~~~~~~~~~~~~~
-    vec4 tSwell0; // swell0_amplitude, swell0_wavelength, swell0_speed, swell0_heading_degrees
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 32)~~~~~~~~~~~~~~~~
-    vec4 tSwell1; // swell1_amplitude, swell1_wavelength, swell1_speed, swell1_heading_degrees
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 48)~~~~~~~~~~~~~~~~
-    vec4 tDetail; // detail_scale, detail_speed, foam_speed, foam_scale
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 64)~~~~~~~~~~~~~~~~
-    vec4 tShore; // shore_strength, shore_depth, shore_ray_fade_start, shore_ray_fade_end
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 80)~~~~~~~~~~~~~~~~
-    vec4 tCaps; // whitecap_strength, crest_start, crest_full, slope_start
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 96)~~~~~~~~~~~~~~~~
-    vec4 tAppearance; // slope_full, minimum_roughness, foam_roughness, foam_normal_flatten
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 112)~~~~~~~~~~~~~~~~
-    vec4 tAbsorption; // RGB transmission at reference distance, reference distance
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 128)~~~~~~~~~~~~~~~~
-    vec4 tScattering; // RGB scattering color, coefficient per world unit
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 144)~~~~~~~~~~~~~~~~
-    vec4 tDistortion; // refraction strength, maximum offset in pixels, reserved, reserved
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 160)~~~~~~~~~~~~~~~~
-    vec4 tOptics; // refraction_max_distance, scattering_direction, refraction_edge_fade_pixels, refraction_intersection_fade
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 176)~~~~~~~~~~~~~~~~
-    vec4 tFoamColorDebug; // foam_red, foam_green, foam_blue, debug_view
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 192)~~~~~~~~~~~~~~~~
+#define PL_MAX_OCEAN_CASCADES 3
+PL_BEGIN_STRUCT(plGpuOceanCascade)
+    int iDisplacement;
+    int iGradient;
+    float fPatchSize;
+    float fCrestReference;
+PL_END_STRUCT(plGpuOceanCascade)
 
-    // ~~~~~~~~~~~~~~~~208 bytes total~~~~~~~~~~~~~~~~
+PL_BEGIN_STRUCT(plGpuWater)
+    vec4 tWaves; // mode, Gerstner steepness or FFT resolution, FFT height bound, FFT cascade count
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 0)~~~~~~~~~~~~~~~~
+    plGpuOceanCascade atOcean[PL_MAX_OCEAN_CASCADES];
+    // ~~~~~~~~~~~~~~~~48 bytes (offset 16)~~~~~~~~~~~~~~~~
+    vec4 tSwell0; // swell0_amplitude, swell0_wavelength, swell0_speed, swell0_heading_degrees
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 64)~~~~~~~~~~~~~~~~
+    vec4 tSwell1; // swell1_amplitude, swell1_wavelength, swell1_speed, swell1_heading_degrees
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 80)~~~~~~~~~~~~~~~~
+    vec4 tDetail; // detail_scale, detail_speed, foam_speed, foam_scale
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 96)~~~~~~~~~~~~~~~~
+    vec4 tShore; // shore_strength, shore_depth, shore_ray_fade_start, shore_ray_fade_end
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 112)~~~~~~~~~~~~~~~~
+    vec4 tCaps; // whitecap_strength, crest_start, crest_full, slope_start
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 128)~~~~~~~~~~~~~~~~
+    vec4 tAppearance; // slope_full, minimum_roughness, foam_roughness, foam_normal_flatten
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 144)~~~~~~~~~~~~~~~~
+    vec4 tAbsorption; // RGB transmission at reference distance, reference distance
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 160)~~~~~~~~~~~~~~~~
+    vec4 tScattering; // RGB scattering color, coefficient per world unit
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 176)~~~~~~~~~~~~~~~~
+    vec4 tDistortion; // refraction strength, maximum offset in pixels, distant FFT noise velocity XZ
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 192)~~~~~~~~~~~~~~~~
+    vec4 tOptics; // refraction_max_distance, scattering_direction, refraction_edge_fade_pixels, refraction_intersection_fade
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 208)~~~~~~~~~~~~~~~~
+    vec4 tFoamColorDebug; // foam_red, foam_green, foam_blue, debug_view
+    // ~~~~~~~~~~~~~~~~16 bytes (offset 224)~~~~~~~~~~~~~~~~
+
+    // ~~~~~~~~~~~~~~~~240 bytes total~~~~~~~~~~~~~~~~
 PL_END_STRUCT(plGpuWater)
 
 PL_BEGIN_STRUCT(plGpuMaterial)
@@ -987,17 +997,17 @@ PL_BEGIN_STRUCT(plGpuMaterial)
     // ~~~~~~~~~~~~~~~~16 bytes (offset 160)~~~~~~~~~~~~~~~~
 
     plGpuWater tWater;
-    // ~~~~~~~~~~~~~~~~208 bytes (offset 176)~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~240 bytes (offset 176)~~~~~~~~~~~~~~~~
 
     int aiTextureUVSet[PL_TEXTURE_COUNT];
-    // ~~~~~~~~~~~~~~~~80 bytes (offset 384)~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~80 bytes (offset 416)~~~~~~~~~~~~~~~~
     int aiTextureIndices[PL_TEXTURE_COUNT];
-    // ~~~~~~~~~~~~~~~~80 bytes (offset 464)~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~80 bytes (offset 496)~~~~~~~~~~~~~~~~
 
     mat4 atTextureTransforms[PL_TEXTURE_COUNT];
-    // ~~~~~~~~~~~~~~~~1280 bytes (offset 544)~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~1280 bytes (offset 576)~~~~~~~~~~~~~~~~
 
-    // ~~~~~~~~~~~~~~~~1824 bytes total~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~1856 bytes total~~~~~~~~~~~~~~~~
 PL_END_STRUCT(plGpuMaterial)
 
 PL_BEGIN_STRUCT(plCloudTemporalData)

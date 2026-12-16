@@ -1440,6 +1440,7 @@ pl__ecs_tools_show_window(plAssetHandle tAssetHandle, plEntity* ptSelectedEntity
                         if(gptUI->checkbox_flags("Renderable", &ptObjectComp->tFlags, PL_OBJECT_FLAGS_RENDERABLE)) ptObjectComp->tFlags |= PL_OBJECT_FLAGS_DIRTY;
                         if(gptUI->checkbox_flags("Cast Shadow", &ptObjectComp->tFlags, PL_OBJECT_FLAGS_CAST_SHADOW)) ptObjectComp->tFlags |= PL_OBJECT_FLAGS_DIRTY;
                         if(gptUI->checkbox_flags("Receive Shadow", &ptObjectComp->tFlags, PL_OBJECT_FLAGS_RECEIVE_SHADOW)) ptObjectComp->tFlags |= PL_OBJECT_FLAGS_DIRTY;
+                        if(gptUI->checkbox_flags("Water Clipmap", &ptObjectComp->tFlags, PL_OBJECT_FLAGS_WATER_CLIPMAP)) ptObjectComp->tFlags |= PL_OBJECT_FLAGS_DIRTY;
                         if(gptUI->checkbox_flags("Outline", &ptObjectComp->tFlags, PL_OBJECT_FLAGS_OUTLINE)) ptObjectComp->tFlags |= PL_OBJECT_FLAGS_DIRTY;
 
                         if(ptObjectComp->atMaterialOverrides)

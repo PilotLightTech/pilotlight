@@ -35,6 +35,7 @@ Index of this file:
 
 #include "pl_renderer_internal.h"
 #include "pl_renderer_terrain.c"
+#include "pl_renderer_water.c"
 #include "pl_renderer_internal.c"
 
 //-----------------------------------------------------------------------------
@@ -752,6 +753,7 @@ pl_renderer_destroy_view(plView* ptView)
     {
         for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
         {
+            pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->tAtmosphere.atSkyViewLut[i]);
             gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAtmosphere.atSkyViewLut[i]);
             gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptView->tAtmosphere.atAerialLut[i]);
         }
@@ -1739,6 +1741,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     ptScene->tInternalFlags = PL_SCENE_INTERNAL_FLAG_ACTIVE | (ptScene->tInternalFlags & (PL_SCENE_INTERNAL_FLAG_INSTANCE_BUFFER_DIRTY | PL_SCENE_INTERNAL_FLAG_OBJECT_COUNT_DIRTY));
     pl__renderer_update_object_groups(ptScene);
     pl__renderer_prepare_decals(ptScene);
+    ptScene->fWaterClipmapStep = 0.0f;
 
     uint32_t uDrawableCount = pl_sb_size(ptScene->sbuActiveDrawables);
     for(uint32_t i = 0; i < uDrawableCount; i++)
@@ -1766,7 +1769,16 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
                 ptObject->tFlags &= ~PL_OBJECT_FLAGS_RENDERABLE;
         }
 
-        if(!bProbe && (ptObject->tFlags & PL_OBJECT_FLAGS_CAST_SHADOW))
+        // A clipmap replaces one horizontal water surface. Its camera-dependent
+        // geometry cannot serve as a caster in scene-wide shadow maps.
+        ptDrawable->tFlags &= ~PL_DRAWABLE_FLAG_WATER_CLIPMAP;
+        if((ptObject->tFlags & PL_OBJECT_FLAGS_WATER_CLIPMAP) && ptObject->uSubmeshCount == 1 && ptMaterial->eMaterialModel == PL_MATERIAL_MODEL_WATER && !bProbe)
+        {
+            pl__water_clipmap_prepare(ptScene, gptMaterial->sanitize(*ptMaterial).tWater);
+            ptDrawable->tFlags |= PL_DRAWABLE_FLAG_WATER_CLIPMAP;
+        }
+
+        if(!bProbe && !(ptDrawable->tFlags & PL_DRAWABLE_FLAG_WATER_CLIPMAP) && (ptObject->tFlags & PL_OBJECT_FLAGS_CAST_SHADOW))
             ptDrawable->tFlags |= PL_DRAWABLE_FLAG_CASTS_SHADOW;
         else
             ptDrawable->tFlags &= ~PL_DRAWABLE_FLAG_CASTS_SHADOW;
@@ -2113,7 +2125,7 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
     //-----------------------------------------------------------------------------
 
     // Derive mutually exclusive fog bits each frame, including active mode changes.
-    ptScene->tSceneData.iSceneFlags &= ~(PL_SCENE_FLAG_LINEAR_FOG | PL_SCENE_FLAG_HEIGHT_FOG);
+    ptScene->tSceneData.iSceneFlags &= ~(PL_SCENE_FLAG_LINEAR_FOG | PL_SCENE_FLAG_HEIGHT_FOG | PL_SCENE_FLAG_AERIAL_PERSPECTIVE);
     if(ptSettings->tFog.tFlags & PL_RENDERER_FOG_FLAGS_ACTIVE)
     {
         if(ptSettings->tFog.tMode == PL_RENDERER_FOG_MODE_LINEAR)
@@ -2149,6 +2161,8 @@ pl_renderer_prepare_scene(plScene* ptScene, const plCamera** atCameras, uint32_t
 
     // atmosphere options
 
+    if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_REALISTIC && (ptEnvironment->eFlags & PL_RENDERER_SKY_FLAGS_AERIAL_PERSPECTIVE))
+        ptScene->tSceneData.iSceneFlags |= PL_SCENE_FLAG_AERIAL_PERSPECTIVE;
     ptScene->tSceneData.fSunRadius = ptEnvironment->fSunRadius;
     ptScene->tSceneData.planetRadius = ptEnvironment->fPlanetRadius;
     ptScene->tSceneData.tAerialInfo.x = ptEnvironment->fMaxAerialDistance;
@@ -2475,8 +2489,11 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
     ptView->tViewData.tCameraViewProjection[0] = pl_mul_mat4(&ptCamera->tProjMat, &ptCamera->tViewMat);
     
     plBuffer* ptViewBuffer = gptGfx->get_buffer(ptDevice, ptView->atViewBuffers[uFrameIdx]);
-    // Select this frame's cloud outputs before uploading the view constants.
-    // The cloud pass fills them before the transmission/water pass samples them.
+    // Select the current view and frame before the view upload. The sky and
+    // cloud passes populate these textures before water samples them.
+    ptView->tViewData.iSkyViewLutIndex = -1;
+    if((ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_TRANSMISSION_REQUIRED) && ptScene->tPrepared.tEnvironment.eMode == PL_RENDERER_SKY_MODE_REALISTIC)
+        ptView->tViewData.iSkyViewLutIndex = (int)pl__renderer_get_bindless_texture_index(ptScene, ptView->tAtmosphere.atSkyViewLut[uFrameIdx]);
     ptView->tViewData.tCloudTransportCache = (plVec4){-1, -1, 0, 0};
     const plRenderEnvironment* ptCloudEnvironment = &ptScene->tPrepared.tEnvironment;
     if((ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_TRANSMISSION_REQUIRED) && ptScene->tSceneData.tCloudLayer.x > 0.0f && ptScene->tSceneData.tCloudLayer.w > 0.0f &&
@@ -2788,7 +2805,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
 
     // Reuse this scene's bins only after the preceding view/capture has been recorded.
     plRenderBins* ptBins = &ptScene->tRenderBins;
-    pl__renderer_reset_render_bins(ptBins);
+    pl__renderer_reset_render_bins(ptScene, ptBins, &ptView->tViewData);
 
     for(uint32_t i = 0; i < uDrawableCount; i++)
     {
@@ -3355,7 +3372,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     {
         const plDrawable* ptDrawable = &ptScene->sbtDrawables[ptBins->sbuVisibleDrawables[i]];
         dInstances += ptDrawable->uInstanceCount;
-        dTriangles += (double)ptDrawable->uTriangleCount * ptDrawable->uInstanceCount;
+        dTriangles += (double)pl__renderer_draw_geometry(ptScene, ptBins, ptDrawable).uTriangleCount * ptDrawable->uInstanceCount;
     }
     // Geometry counted once per view, excluding shadow/probe/depth redraws.
     PL_RENDERER_STAT("renderer / view visible instances", dInstances);
@@ -3765,19 +3782,7 @@ pl_renderer_begin_frame(void)
                 tGPUMaterial.iMaterialFlags            = ptMaterial->eFlags;
                 if(ptMaterial->eMaterialModel == PL_MATERIAL_MODEL_WATER)
                     tGPUMaterial.iMaterialFlags |= PL_MATERIAL_SHADER_FLAG_WATER;
-                pl__ocean_update_material(ptScene, tMaterial, ptMaterial, &tGPUMaterial.tWater);
-                const plMaterialWater tWater = ptMaterial->tWater;
-                tGPUMaterial.tWater.tSwell0 = (plVec4){tWater.fAmplitude0, tWater.fWavelength0, tWater.fSpeed0, tWater.fHeading0};
-                tGPUMaterial.tWater.tSwell1 = (plVec4){tWater.fAmplitude1, tWater.fWavelength1, tWater.fSpeed1, tWater.fHeading1};
-                tGPUMaterial.tWater.tDetail = (plVec4){tWater.fDetailScale, tWater.fDetailSpeed, tWater.fFoamSpeed, tWater.fFoamScale};
-                tGPUMaterial.tWater.tShore = (plVec4){tWater.fShoreStrength, tWater.fShoreDepth, tWater.fShoreRayStart, tWater.fShoreRayEnd};
-                tGPUMaterial.tWater.tCaps = (plVec4){tWater.fWhitecapStrength, tWater.fCrestStart, tWater.fCrestFull, tWater.fSlopeStart};
-                tGPUMaterial.tWater.tAppearance = (plVec4){tWater.fSlopeFull, tWater.fMinRoughness, tWater.fFoamRoughness, tWater.fFoamNormalFlatten};
-                tGPUMaterial.tWater.tAbsorption = (plVec4){tWater.fAbsorptionRed, tWater.fAbsorptionGreen, tWater.fAbsorptionBlue, tWater.fAbsorptionDistance};
-                tGPUMaterial.tWater.tScattering = (plVec4){tWater.fScatteringRed, tWater.fScatteringGreen, tWater.fScatteringBlue, tWater.fScatteringStrength};
-                tGPUMaterial.tWater.tDistortion = (plVec4){tWater.fDistortionStrength, tWater.fMaxDistortionPixels, 0.0f, 0.0f};
-                tGPUMaterial.tWater.tOptics = (plVec4){tWater.fMaxPath, tWater.fScatteringDirection, tWater.fEdgeFade, tWater.fIntersectionFade};
-                tGPUMaterial.tWater.tFoamColorDebug = (plVec4){tWater.fFoamRed, tWater.fFoamGreen, tWater.fFoamBlue, tWater.fDebugView};
+                pl__water_update_material(ptScene, tMaterial, ptMaterial, &tGPUMaterial.tWater);
                 tGPUMaterial.fTransmissionFactor       = ptMaterial->tTransmission.fFactor;
                 tGPUMaterial.fThickness                = ptMaterial->tVolume.fThickness;
                 tGPUMaterial.fAttenuationDistance      = ptMaterial->tVolume.fAttenuationDistance;
@@ -4694,6 +4699,8 @@ pl__ecs_object_serialize(void* pComponent, const plComponentLibrary* ptLibrary, 
     gptJson->add_bool_member(ptJson, "casts_shadow", ptComponent->tFlags & PL_OBJECT_FLAGS_CAST_SHADOW);
     gptJson->add_bool_member(ptJson, "receives_shadow", ptComponent->tFlags & PL_OBJECT_FLAGS_RECEIVE_SHADOW);
     gptJson->add_bool_member(ptJson, "renderable", ptComponent->tFlags & PL_OBJECT_FLAGS_RENDERABLE);
+    if(ptComponent->tFlags & PL_OBJECT_FLAGS_WATER_CLIPMAP)
+        gptJson->add_bool_member(ptJson, "water_clipmap", true);
 
     if(ptComponent->atMaterialOverrides)
     {
@@ -4731,6 +4738,7 @@ pl__ecs_object_deserialize(plJsonObject* ptJson, plComponentLibrary* ptLibrary, 
     if(gptJson->bool_member(ptJson, "receives_shadow", true)) ptComponent->tFlags |= PL_OBJECT_FLAGS_RECEIVE_SHADOW;
     if(gptJson->bool_member(ptJson, "casts_shadow", true)) ptComponent->tFlags |= PL_OBJECT_FLAGS_CAST_SHADOW;
     if(gptJson->bool_member(ptJson, "renderable", true)) ptComponent->tFlags |= PL_OBJECT_FLAGS_RENDERABLE;
+    if(gptJson->bool_member(ptJson, "water_clipmap", false)) ptComponent->tFlags |= PL_OBJECT_FLAGS_WATER_CLIPMAP;
 
     uint32_t uMaterialOverrideCount = 0;
     uint32_t uLongestString = 0;

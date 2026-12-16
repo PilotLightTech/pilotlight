@@ -25,6 +25,7 @@ assets/materials/*
 !assets/materials/sand.plmaterial
 !assets/materials/dirt.plmaterial
 !assets/materials/water.plmaterial
+!assets/materials/terrain_ocean.plmaterial
 
 assets/meshes/*
 

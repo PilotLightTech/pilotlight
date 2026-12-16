@@ -200,6 +200,7 @@ enum _plDrawableFlags
     PL_DRAWABLE_FLAG_CASTS_SHADOW      = 1 << 4,
     PL_DRAWABLE_FLAG_PATH_FOLIAGE      = 1 << 5,
     PL_DRAWABLE_FLAG_PROBE             = 1 << 6,
+    PL_DRAWABLE_FLAG_WATER_CLIPMAP     = 1 << 7,
 };
 
 enum _plSceneInternalFlags
@@ -243,22 +244,45 @@ enum _plRenderBucket
 // [SECTION] render pass & resource records
 //-----------------------------------------------------------------------------
 
+typedef struct _plDrawGeometry
+{
+    plBufferHandle tVertexBuffer;
+    plBufferHandle tIndexBuffer;
+    uint32_t       uIndexOffset;
+    uint32_t       uTriangleCount;
+    float          fWaterClipmapStep; // zero for ordinary meshes
+} plDrawGeometry;
+
 // Scene-owned reusable CPU storage for one view or probe face at a time.
 // Bucket order follows active drawable order; this does not sort transparency.
 typedef struct _plRenderBins
 {
     uint32_t* sbuVisibleDrawables; // main-view picking/stats only; captures leave this empty
     uint32_t* asbuDrawables[PL_RENDER_BUCKET_COUNT];
+    plDrawGeometry tWaterClipmap; // prefix visible to this camera
 } plRenderBins;
+
+#if PL_MATERIAL_MAX_FFT_CASCADES != PL_MAX_OCEAN_CASCADES
+    #error "Material and GPU ocean cascade limits must agree"
+#endif
+
+typedef struct _plOceanCascade
+{
+    plBufferHandle tSpectrum;
+    plTextureHandle tDisplacement;
+    plTextureHandle tGradient;
+    plTextureHandle tGradientMip0;
+    float fPatchSize;
+    float fCrestReference;
+} plOceanCascade;
 
 typedef struct _plOcean
 {
     plAssetHandle tMaterial;
     plMaterialWater tSettings;
-    plBufferHandle tSpectrum;
-    plBufferHandle tScratch;
-    plTextureHandle tDisplacement;
-    uint32_t uTextureIndex;
+    plBufferHandle tScratch; // row and column transforms run sequentially
+    double dLastFoamTime; // shared by all cascades and views
+    plOceanCascade atCascades[PL_MAX_OCEAN_CASCADES];
 } plOcean;
 
 typedef struct _plGbufferFillPassInfo
@@ -826,6 +850,9 @@ typedef struct _plScene
 
     // material helpers & hashmaps (material component <-> GPU material)
     plOcean*         sbtOceans;
+    plBufferHandle   tWaterClipmapVertices;
+    plBufferHandle   tWaterClipmapIndices;
+    float            fWaterClipmapStep; // finest spacing requested this frame
     plFreeListNode** sbptMaterialNodes;
     plAssetHandle*   sbtDirtyMaterials;
 

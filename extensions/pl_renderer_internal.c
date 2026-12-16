@@ -41,7 +41,6 @@ Index of this file:
 // [SECTION] debug drawlist population
 // [SECTION] global sky probe capture
 // [SECTION] probe selection
-// [SECTION] ocean resource lifecycle & FFT simulation
 */
 
 //-----------------------------------------------------------------------------
@@ -386,7 +385,8 @@ pl__renderer_cull_job(plInvocationData tInvoData, void* pData, void* pGroupShare
 
     if(ptObject->tFlags & PL_OBJECT_FLAGS_RENDERABLE)
     {
-        if(ptDrawable->uInstanceCount == 1) // ignore instanced
+        // The finite source mesh does not bound a camera-following ocean.
+        if(ptDrawable->uInstanceCount == 1 && !(ptDrawable->tFlags & PL_DRAWABLE_FLAG_WATER_CLIPMAP))
         {
             if(pl__renderer_aabb_intersects_cull_frustum(&ptObject->tAABB, ptCullData))
             {
@@ -3823,9 +3823,24 @@ pl__renderer_classify_drawable(const plDrawable* ptDrawable, const plMaterial* p
     return PL_RENDER_BUCKET_COUNT; // no matching route; do not append to any list
 }
 
-static void
-pl__renderer_reset_render_bins(plRenderBins* ptBins)
+static inline plDrawGeometry
+pl__renderer_draw_geometry(const plScene* ptScene, const plRenderBins* ptBins, const plDrawable* ptDrawable)
 {
+    if(ptDrawable->tFlags & PL_DRAWABLE_FLAG_WATER_CLIPMAP)
+        return ptBins->tWaterClipmap;
+    return (plDrawGeometry){
+        .tVertexBuffer = ptScene->tVertexBuffer,
+        .tIndexBuffer = ptScene->tIndexBuffer,
+        .uIndexOffset = ptDrawable->uIndexOffset,
+        .uTriangleCount = ptDrawable->uTriangleCount
+    };
+}
+
+static void
+pl__renderer_reset_render_bins(const plScene* ptScene, plRenderBins* ptBins, const plGpuViewData* ptView)
+{
+    if(ptScene->fWaterClipmapStep > 0.0f)
+        ptBins->tWaterClipmap = pl__water_clipmap_geometry(ptScene, ptView);
     pl_sb_reset(ptBins->sbuVisibleDrawables);
     for(uint32_t i = 0; i < PL_RENDER_BUCKET_COUNT; i++)
         pl_sb_reset(ptBins->asbuDrawables[i]);
@@ -4227,6 +4242,7 @@ pl__render_view_forward_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer,
     for(uint32_t i = 0; i < uVisibleForwardDoubleSidedDrawCount; i++)
     {
         plDrawable* ptDrawable = &ptScene->sbtDrawables[ptBins->asbuDrawables[ptInfo->tBucket][i]];
+        const plDrawGeometry tGeometry = pl__renderer_draw_geometry(ptScene, ptBins, ptDrawable);
         if(ptInfo->iAlphaFilter != 0)
         {
             plDrawableResources* ptResources = &ptScene->sbtDrawableResources[ptBins->asbuDrawables[ptInfo->tBucket][i]];
@@ -4240,6 +4256,7 @@ pl__render_view_forward_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer,
         }
         plDynamicBinding tDynamicBinding = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynForwardData));
         plGpuDynForwardData* ptDynamicData = (plGpuDynForwardData*)tDynamicBinding.pcData;
+        ptDynamicData->fWaterClipmapStep = tGeometry.fWaterClipmapStep;
         ptDynamicData->iDataOffset = ptDrawable->uDataOffset;
         ptDynamicData->iVertexOffset = ptDrawable->uVertexOffset;
         ptDynamicData->iMaterialIndex = ptDrawable->uMaterialIndex;
@@ -4258,11 +4275,11 @@ pl__render_view_forward_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer,
                 tDynamicBinding.uBufferHandle
             },
             .atVertexBuffers = {
-                ptScene->tVertexBuffer,
+                tGeometry.tVertexBuffer,
             },
-            .tIndexBuffer   = ptScene->tIndexBuffer,
-            .uIndexOffset   = ptDrawable->uIndexOffset,
-            .uTriangleCount = ptDrawable->uTriangleCount,
+            .tIndexBuffer   = tGeometry.tIndexBuffer,
+            .uIndexOffset   = tGeometry.uIndexOffset,
+            .uTriangleCount = tGeometry.uTriangleCount,
             .uVertexOffset  = 0,
             .atBindGroups = {
                 ptScene->atSceneBindGroups[uFrameIdx],
@@ -4430,6 +4447,7 @@ pl__render_view_transmission_pass(plView* ptView, plCommandBuffer* ptCommandBuff
     for(uint32_t i = 0; i < uVisibleTransmissionDrawCount; i++)
     {
         plDrawable* ptDrawable = &ptScene->sbtDrawables[ptBins->asbuDrawables[PL_RENDER_BUCKET_TRANSMISSION][i]];
+        const plDrawGeometry tGeometry = pl__renderer_draw_geometry(ptScene, ptBins, ptDrawable);
         plShaderHandle tDrawShader = tTransmissionShader;
         if(ptScene->tShaderDebugMode == PL_SHADER_DEBUG_MODE_NONE)
         {
@@ -4442,7 +4460,7 @@ pl__render_view_transmission_pass(plView* ptView, plCommandBuffer* ptCommandBuff
             {
                 PL_RENDERER_STAT("renderer / water drawables", 1);
                 PL_RENDERER_STAT("renderer / water instances", ptDrawable->uInstanceCount);
-                PL_RENDERER_STAT("renderer / water triangles", (double)ptDrawable->uTriangleCount * ptDrawable->uInstanceCount);
+                PL_RENDERER_STAT("renderer / water triangles", (double)tGeometry.uTriangleCount * ptDrawable->uInstanceCount);
                 const plMaterial tSanitized = gptMaterial->sanitize(*ptMaterial);
                 int aiWaterConstants[] = {
                     tSanitized.eFlags | PL_MATERIAL_SHADER_FLAG_WATER,
@@ -4466,6 +4484,7 @@ pl__render_view_transmission_pass(plView* ptView, plCommandBuffer* ptCommandBuff
         }
         plDynamicBinding tDynamicBinding = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynForwardData));
         plGpuDynForwardData* ptDynamicData = (plGpuDynForwardData*)tDynamicBinding.pcData;
+        ptDynamicData->fWaterClipmapStep = tGeometry.fWaterClipmapStep;
         ptDynamicData->iDataOffset = ptDrawable->uDataOffset;
         ptDynamicData->iVertexOffset = ptDrawable->uVertexOffset;
         ptDynamicData->iMaterialIndex = ptDrawable->uMaterialIndex;
@@ -4482,11 +4501,11 @@ pl__render_view_transmission_pass(plView* ptView, plCommandBuffer* ptCommandBuff
                 tDynamicBinding.uBufferHandle
             },
             .atVertexBuffers = {
-                ptScene->tVertexBuffer,
+                tGeometry.tVertexBuffer,
             },
-            .tIndexBuffer   = ptScene->tIndexBuffer,
-            .uIndexOffset   = ptDrawable->uIndexOffset,
-            .uTriangleCount = ptDrawable->uTriangleCount,
+            .tIndexBuffer   = tGeometry.tIndexBuffer,
+            .uIndexOffset   = tGeometry.uIndexOffset,
+            .uTriangleCount = tGeometry.uTriangleCount,
             .uVertexOffset  = 0,
             .atBindGroups = {
                 ptScene->atSceneBindGroups[uFrameIdx],
@@ -4842,13 +4861,14 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
     gptGfx->begin_render_pass(ptSceneCmdBuffer, &tPickRenderInfo, NULL);
     gptGfx->set_depth_bias(ptSceneCmdBuffer, 0.0f, 0.0f, 0.0f);
     gptGfx->bind_shader(ptSceneCmdBuffer, tPickShader);
-    gptGfx->bind_vertex_buffer(ptSceneCmdBuffer, ptScene->tVertexBuffer);
+    plBufferHandle tVertexBuffer = ptScene->tVertexBuffer;
+    gptGfx->bind_vertex_buffer(ptSceneCmdBuffer, tVertexBuffer);
 
     gptGfx->set_scissor_region(ptSceneCmdBuffer, tArea.atScissors);
     gptGfx->set_viewport(ptSceneCmdBuffer, tArea.atViewports);
 
-    plBindGroupHandle atBindGroups[2] = {tViewBG, ptView->tPicking.atBindGroups[uFrameIdx]};
-    gptGfx->bind_graphics_bind_groups(ptSceneCmdBuffer, tPickShader, 0, 2, atBindGroups, 0, NULL);
+    plBindGroupHandle atBindGroups[3] = {ptScene->atSceneBindGroups[uFrameIdx], tViewBG, ptView->tPicking.atBindGroups[uFrameIdx]};
+    gptGfx->bind_graphics_bind_groups(ptSceneCmdBuffer, tPickShader, 0, 3, atBindGroups, 0, NULL);
 
     // Expand by one pixel for conservative rasterization/rounding at box edges.
     const plVec4 tPixelNdc = {
@@ -4866,8 +4886,15 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
         plDrawableResources* ptDrawableResources = &ptScene->sbtDrawableResources[ptBins->sbuVisibleDrawables[i]];
 
         plObjectComponent* ptObject = gptEcs->get_component(ptScene->ptComponentLibrary, gptData->tObjectComponentType, ptDrawableResources->tEntity);
+        const plDrawGeometry tGeometry = pl__renderer_draw_geometry(ptScene, ptBins, ptDrawable);
+        if(tVertexBuffer.uData != tGeometry.tVertexBuffer.uData)
+        {
+            tVertexBuffer = tGeometry.tVertexBuffer;
+            gptGfx->bind_vertex_buffer(ptSceneCmdBuffer, tVertexBuffer);
+        }
+
         // A missed base object must not suppress its individually positioned instances.
-        if(pl__renderer_pick_bounds_visible(&ptObject->tAABB, &ptView->tViewData.tCameraViewProjection[0], tPixelNdc))
+        if(tGeometry.fWaterClipmapStep > 0.0f || pl__renderer_pick_bounds_visible(&ptObject->tAABB, &ptView->tViewData.tCameraViewProjection[0], tPixelNdc))
         {
             uint32_t uId = ptDrawableResources->tEntity.uIndex;
             
@@ -4876,6 +4903,8 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
             plDynamicBinding tDynamicBinding = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynPick));
             plGpuDynPick tDynPick = {
                 .uID = uId,
+                .fWaterClipmapStep = tGeometry.fWaterClipmapStep,
+                .iMaterialIndex = ptDrawable->uMaterialIndex,
                 .tModel = ptTransform->tWorld,
                 .tMousePos = {
                     .xy = tMousePos
@@ -4887,9 +4916,9 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
             gptGfx->bind_graphics_bind_groups(ptSceneCmdBuffer, tPickShader, 0, 0, NULL, 1, &tDynamicBinding);
 
             plDrawIndex tDraw = {
-                .tIndexBuffer   = ptScene->tIndexBuffer,
-                .uIndexCount    = ptDrawable->uTriangleCount * 3,
-                .uIndexStart    = ptDrawable->uIndexOffset,
+                .tIndexBuffer   = tGeometry.tIndexBuffer,
+                .uIndexCount    = tGeometry.uTriangleCount * 3,
+                .uIndexStart    = tGeometry.uIndexOffset,
                 .uInstanceCount = 1
             };
             gptGfx->draw_indexed(ptSceneCmdBuffer, 1, &tDraw);
@@ -4900,13 +4929,15 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
         for(uint32_t uInstanceIndex = 0; uInstanceIndex < pl_sb_size(ptDrawableResources->sbtEntities); uInstanceIndex++)
         {
             plObjectComponent* ptInstanceObject = gptEcs->get_component(ptScene->ptComponentLibrary, gptData->tObjectComponentType, ptDrawableResources->sbtEntities[uInstanceIndex]);
-            if(!pl__renderer_pick_bounds_visible(&ptInstanceObject->tAABB, &ptView->tViewData.tCameraViewProjection[0], tPixelNdc))
+            if(tGeometry.fWaterClipmapStep == 0.0f && !pl__renderer_pick_bounds_visible(&ptInstanceObject->tAABB, &ptView->tViewData.tCameraViewProjection[0], tPixelNdc))
                 continue;
             plTransformComponent* ptTransform = gptEcs->get_component(ptScene->ptComponentLibrary, tTransformComponentType, ptInstanceObject->tTransform);
             
             plDynamicBinding tDynamicBinding = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynPick));
             plGpuDynPick* ptDynamicData = (plGpuDynPick*)tDynamicBinding.pcData;
             
+            ptDynamicData->fWaterClipmapStep = tGeometry.fWaterClipmapStep;
+            ptDynamicData->iMaterialIndex = ptDrawable->uMaterialIndex;
             ptDynamicData->uID = ptDrawableResources->sbtEntities[uInstanceIndex].uIndex;
             ptDynamicData->tModel = ptTransform->tWorld;
             ptDynamicData->tMousePos.xy = tMousePos;
@@ -4914,9 +4945,9 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
             gptGfx->bind_graphics_bind_groups(ptSceneCmdBuffer, tPickShader, 0, 0, NULL, 1, &tDynamicBinding);
 
             plDrawIndex tDraw = {
-                .tIndexBuffer   = ptScene->tIndexBuffer,
-                .uIndexCount    = ptDrawable->uTriangleCount * 3,
-                .uIndexStart    = ptDrawable->uIndexOffset,
+                .tIndexBuffer   = tGeometry.tIndexBuffer,
+                .uIndexCount    = tGeometry.uTriangleCount * 3,
+                .uIndexStart    = tGeometry.uIndexOffset,
                 .uInstance      = uInstanceIndex + 1,
                 .uInstanceCount = 1
             };
@@ -6945,7 +6976,7 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
 
         // The prior face is fully recorded before these scene-owned bins are reused.
         plRenderBins* ptBins = &ptScene->tRenderBins;
-        pl__renderer_reset_render_bins(ptBins);
+        pl__renderer_reset_render_bins(ptScene, ptBins, &ptProbe->tViewData);
 
         for(uint32_t i = 0; i < uDrawableCount; i++)
         {
@@ -7917,19 +7948,9 @@ pl__renderer_scene_create_bindgroup_layouts(plScene* ptScene)
         gptShaderLibrary->register_bind_group_layout(ptScene->ptShaderLibrary, "bloom_downsample", tHandle);
     }
 
+    pl__water_create_bindgroup_layouts(ptScene);
+
     {
-        const plBindGroupLayoutDesc tOceanDesc = {
-            .pcDebugName = "ocean FFT",
-            .atBufferBindings = {
-                {.uSlot = 0, .eType = PL_BUFFER_BINDING_TYPE_STORAGE, .eStages = PL_SHADER_STAGE_COMPUTE},
-                {.uSlot = 1, .eType = PL_BUFFER_BINDING_TYPE_STORAGE, .eStages = PL_SHADER_STAGE_COMPUTE}
-            },
-            .atTextureBindings = {
-                {.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .eStages = PL_SHADER_STAGE_COMPUTE}
-            }
-        };
-        plBindGroupLayoutHandle tOceanLayout = gptGfx->create_bind_group_layout(gptData->ptDevice, &tOceanDesc);
-        gptShaderLibrary->register_bind_group_layout(ptScene->ptShaderLibrary, "ocean_fft", tOceanLayout);
         plBindGroupLayoutDesc tDesc = {
             .pcDebugName = "ambient occlusion",
             .atTextureBindings = {
@@ -8110,14 +8131,8 @@ pl__renderer_scene_create_compute_shaders(plScene* ptScene)
     };
     gptShader->set_options(&tNewDefaultShaderOptions);
 
-    {
-        plComputeShaderDesc tDesc = {
-            .pcDebugName        = "ocean_fft",
-            .tShader            = gptShader->load_glsl("pl_ocean_fft.comp", "main", NULL, NULL),
-            .atBindGroupLayouts = {gptGfx->get_bind_group_layout(ptDevice, gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, "ocean_fft"))->tDesc}
-        };
-        gptShaderLibrary->register_compute_shader(ptScene->ptShaderLibrary, "ocean_fft", &tDesc);
-    }
+    pl__water_create_compute_shaders(ptScene);
+
     {
         plComputeShaderDesc tClusterDesc = {
             .pcDebugName = "cluster_lights",
@@ -8971,6 +8986,7 @@ pl__renderer_scene_create_shaders(plScene* ptScene)
                 { .bBlendEnabled = false, .uColorWriteMask = PL_COLOR_WRITE_MASK_ALL }
             },
             .atBindGroupLayouts = {
+                gptGfx->get_bind_group_layout(ptDevice, gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, "scene"))->tDesc,
                 gptGfx->get_bind_group_layout(ptDevice, gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, "view"))->tDesc,
                 gptGfx->get_bind_group_layout(ptDevice, gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, "gbuffer_fill_1"))->tDesc
             },
@@ -9722,6 +9738,7 @@ pl__renderer_view_create_sky_luts_textures(plView* ptView, const plRendererSkyOp
     {
         for(uint32_t i = 0; i < gptGfx->get_frames_in_flight(); i++)
         {
+            pl__renderer_return_bindless_texture_index(ptView->ptParentScene, ptView->tAtmosphere.atSkyViewLut[i]);
             gptGfx->queue_texture_for_deletion(ptDevice, ptView->tAtmosphere.atSkyViewLut[i]);
             gptGfx->queue_texture_for_deletion(ptDevice, ptView->tAtmosphere.atAerialLut[i]);
         }
@@ -12236,212 +12253,4 @@ pl__renderer_update_object_probes(plScene* ptScene)
         *puSynced = uEntryCount;
     }
     PL_PROFILE_END_SAMPLE(gptProfile, 0);
-}
-
-//-----------------------------------------------------------------------------
-// [SECTION] ocean resource lifecycle & FFT simulation
-//-----------------------------------------------------------------------------
-
-// Per-scene, per-material spectral oceans. All work runs on the renderer's
-// ordered graphics queue; compute barriers protect reuse across frames/views.
-
-// integer hash used to seed the spectrum deterministically
-static inline uint32_t
-pl__ocean_hash(uint32_t uValue)
-{
-    uValue ^= uValue >> 16; uValue *= 0x7feb352du;
-    uValue ^= uValue >> 15; uValue *= 0x846ca68bu;
-    return uValue ^ (uValue >> 16);
-}
-
-// Deterministic Phillips spectrum, in world units (gravity = 9.81 units/s^2).
-// Output: h0.real, h0.imaginary, angular frequency, unused. Unshifted FFT order.
-// The L1 spectral bound normalizes the maximum possible vertical displacement
-// to fft_height_limit, independently of resolution. Actual waves are lower.
-static inline void
-pl__ocean_build_spectrum(plMaterialWater tWater, plVec4* atOutput)
-{
-    const int iResolution = tWater.iFftResolution;
-    const double dTau = 6.283185307179586;
-    const double dDeltaK = dTau / tWater.fFftPatchSize;
-    const double dHeading = tWater.fFftWindHeading * dTau / 360.0;
-    const double dWindX = cos(dHeading), dWindZ = sin(dHeading);
-    const double dWindLength = (double)tWater.fFftWindSpeed * tWater.fFftWindSpeed / 9.81;
-    double dBound = 0;
-    for(int iZ = 0; iZ < iResolution; iZ++)
-    {
-        for(int iX = 0; iX < iResolution; iX++)
-        {
-            plVec4* ptH0 = &atOutput[iZ * iResolution + iX];
-            const plVec4 tZero = {0};
-            *ptH0 = tZero;
-            // Remove self-conjugate Nyquist axes for real horizontal displacement.
-            if((iX == 0 && iZ == 0) || iX == iResolution / 2 || iZ == iResolution / 2 || dWindLength == 0)
-                continue;
-            const double dKx = (iX < iResolution / 2 ? iX : iX - iResolution) * dDeltaK;
-            const double dKz = (iZ < iResolution / 2 ? iZ : iZ - iResolution) * dDeltaK;
-            const double dK2 = dKx * dKx + dKz * dKz;
-            const double dDirectional = (dKx * dWindX + dKz * dWindZ) / sqrt(dK2);
-            double dPower = exp(-1.0 / (dK2 * dWindLength * dWindLength)) * dDirectional * dDirectional / (dK2 * dK2);
-            if(dDirectional < 0)
-                dPower *= tWater.fFftWindDependency;
-            dPower *= exp(-dK2 * tWater.fFftDamping * tWater.fFftDamping);
-            const uint32_t uSeed = (uint32_t)tWater.iFftSeed ^ ((uint32_t)(iZ * iResolution + iX) * 0x9e3779b9u);
-            const double dU = ((pl__ocean_hash(uSeed) >> 8) + 1.0) / 16777217.0;
-            const double dV = (pl__ocean_hash(uSeed ^ 0x68bc21ebu) >> 8) / 16777216.0;
-            const double dRadius = sqrt(-log(dU) * dPower);
-            ptH0->x = (float)(dRadius * cos(dTau * dV));
-            ptH0->y = (float)(dRadius * sin(dTau * dV));
-            ptH0->z = (float)sqrt(9.81 * sqrt(dK2));
-            dBound += 2.0 * hypot(ptH0->x, ptH0->y);
-        }
-    }
-    const double dScale = dBound > 0 ? (double)tWater.fFftHeight * iResolution * iResolution / dBound : 0;
-    for(int i = 0; i < iResolution * iResolution; i++)
-    {
-        atOutput[i].x = (float)(atOutput[i].x * dScale);
-        atOutput[i].y = (float)(atOutput[i].y * dScale);
-    }
-}
-
-static void
-pl__ocean_release(plScene* ptScene, plOcean* ptOcean)
-{
-    if(gptGfx->is_texture_valid(gptData->ptDevice, ptOcean->tDisplacement))
-    {
-        pl__renderer_return_bindless_texture_index(ptScene, ptOcean->tDisplacement);
-        gptGfx->queue_texture_for_deletion(gptData->ptDevice, ptOcean->tDisplacement);
-        gptGfx->queue_buffer_for_deletion(gptData->ptDevice, ptOcean->tSpectrum);
-        gptGfx->queue_buffer_for_deletion(gptData->ptDevice, ptOcean->tScratch);
-    }
-    ptOcean->tDisplacement = (plTextureHandle){0};
-}
-
-static void
-pl__ocean_cleanup(plScene* ptScene)
-{
-    for(uint32_t i = 0; i < pl_sb_size(ptScene->sbtOceans); i++)
-        pl__ocean_release(ptScene, &ptScene->sbtOceans[i]);
-    pl_sb_free(ptScene->sbtOceans);
-}
-
-// Called during the existing material upload flush, before rendering can see
-// updated parameters. Descriptor replacement therefore never races old frames.
-// ptMaterial is the sanitized copy used by the entire GPU material upload.
-static void
-pl__ocean_update_material(plScene* ptScene, plAssetHandle tMaterial, const plMaterial* ptMaterial, plGpuWater* ptGpuWater)
-{
-    const plMaterialWater tWater = ptMaterial->tWater;
-    ptGpuWater->tWaves = (plVec4){(float)tWater.iWaveMode, tWater.fGerstnerSteepness, tWater.fFftHeight, tWater.fFftChoppiness};
-    ptGpuWater->tOcean = (plVec4){-1, tWater.fFftPatchSize, (float)tWater.iFftResolution, 0};
-    plOcean* ptOcean = NULL;
-    for(uint32_t i = 0; i < pl_sb_size(ptScene->sbtOceans); i++)
-    {
-        if(ptScene->sbtOceans[i].tMaterial.uData == tMaterial.uData)
-            ptOcean = &ptScene->sbtOceans[i];
-    }
-    if(ptMaterial->eMaterialModel != PL_MATERIAL_MODEL_WATER || tWater.iWaveMode != PL_WATER_WAVE_MODE_FFT)
-    {
-        if(ptOcean) pl__ocean_release(ptScene, ptOcean);
-        return;
-    }
-    if(!ptOcean)
-    {
-        plOcean tOcean = {.tMaterial = tMaterial};
-        pl_sb_push(ptScene->sbtOceans, tOcean);
-        ptOcean = &pl_sb_back(ptScene->sbtOceans);
-    }
-    pl__ocean_release(ptScene, ptOcean);
-    ptOcean->tSettings = tWater;
-    const uint32_t uResolution = (uint32_t)tWater.iFftResolution;
-    plVec4* ptSpectrum = PL_ALLOC(sizeof(plVec4) * uResolution * uResolution);
-    pl__ocean_build_spectrum(tWater, ptSpectrum);
-    double dEnergy = 0.0;
-    for(uint32_t i = 0; i < uResolution * uResolution; i++)
-        dEnergy += (double)ptSpectrum[i].x * ptSpectrum[i].x + (double)ptSpectrum[i].y * ptSpectrum[i].y;
-    ptGpuWater->tOcean.w = (float)(3.0 * sqrt(2.0 * dEnergy) / (uResolution * uResolution)); // crest reference: 3 RMS
-    plBufferDesc tBufferDesc = {
-        .eUsage      = PL_BUFFER_USAGE_STORAGE | PL_BUFFER_USAGE_TRANSFER,
-        .szByteSize  = sizeof(plVec4) * uResolution * uResolution,
-        .pcDebugName = "ocean spectrum"
-    };
-    gptStarter->create_buffer(&tBufferDesc, ptSpectrum, &ptOcean->tSpectrum);
-    PL_FREE(ptSpectrum);
-    tBufferDesc.szByteSize = sizeof(plVec2) * uResolution * uResolution * 3;
-    tBufferDesc.pcDebugName = "ocean FFT scratch";
-    gptStarter->create_buffer(&tBufferDesc, NULL, &ptOcean->tScratch);
-    const plTextureDesc tTextureDesc = {
-        .tDimensions = {(float)uResolution, (float)uResolution, 1}, .uLayers = 1, .uMips = 1,
-        .eType       = PL_TEXTURE_TYPE_2D,
-        .eFormat     = PL_FORMAT_R32G32B32A32_FLOAT,
-        .eUsage      = PL_TEXTURE_USAGE_SAMPLED | PL_TEXTURE_USAGE_STORAGE,
-        .pcDebugName = "ocean displacement"
-    };
-    gptStarter->create_texture(&tTextureDesc, NULL, 0, &ptOcean->tDisplacement);
-    ptOcean->uTextureIndex = pl__renderer_get_bindless_texture_index(ptScene, ptOcean->tDisplacement);
-    ptGpuWater->tOcean.x = (float)ptOcean->uTextureIndex;
-}
-
-static void
-pl__ocean_simulate(plScene* ptScene, plCommandBuffer* ptCmd)
-{
-    for(uint32_t i = 0; i < pl_sb_size(ptScene->sbtOceans); i++)
-    {
-        plOcean* ptOcean = &ptScene->sbtOceans[i];
-        if(!gptGfx->is_texture_valid(gptData->ptDevice, ptOcean->tDisplacement)) continue;
-        if(!gptAsset->is_valid(ptOcean->tMaterial)) continue;
-        const uint32_t uResolution = (uint32_t)ptOcean->tSettings.iFftResolution;
-        PL_RENDERER_STAT("renderer / ocean simulations", 1);
-        PL_RENDERER_STAT("renderer / ocean FFT texels", (double)uResolution * uResolution);
-        const plBindGroupDesc tBGDesc = {
-            .ptPool      = gptData->aptTempGroupPools[gptGfx->get_current_frame_index()],
-            .tLayout     = gptShaderLibrary->get_bind_group_layout(ptScene->ptShaderLibrary, "ocean_fft"),
-            .pcDebugName = "ocean FFT"
-        };
-        const plBindGroupHandle tBG = gptGfx->create_bind_group(gptData->ptDevice, &tBGDesc);
-        const plBindGroupUpdateData tBGData = {
-            .atBufferBindings = {
-                {.uSlot = 0, .tBuffer = ptOcean->tSpectrum, .szBufferRange = sizeof(plVec4) * uResolution * uResolution},
-                {.uSlot = 1, .tBuffer = ptOcean->tScratch, .szBufferRange = sizeof(plVec2) * uResolution * uResolution * 3}
-            },
-            .atTextureBindings = {
-                {.uSlot = 2, .eType = PL_TEXTURE_BINDING_TYPE_STORAGE, .tTexture = ptOcean->tDisplacement}
-            }
-        };
-        gptGfx->update_bind_group(gptData->ptDevice, tBG, &tBGData);
-        gptGfx->queue_bind_group_for_deletion(gptData->ptDevice, tBG);
-        const plComputeShaderHandle tShader = gptShaderLibrary->get_compute_shader(ptScene->ptShaderLibrary, "ocean_fft", NULL);
-        gptGfx->push_debug_group(ptCmd, "Ocean FFT", (plVec4){0.0f, 0.4f, 0.6f, 1.0f});
-        for(uint32_t uPass = 0; uPass < 2; uPass++)
-        {
-            const plPassResources tResources = {
-                .atBuffers = {
-                    {.tHandle = ptOcean->tSpectrum, .eStages = PL_SHADER_STAGE_COMPUTE, .eUsage = PL_BUFFER_USAGE_STORAGE, .eAccess = PL_PASS_RESOURCE_ACCESS_READ},
-                    {.tHandle = ptOcean->tScratch, .eStages = PL_SHADER_STAGE_COMPUTE, .eUsage = PL_BUFFER_USAGE_STORAGE, .eAccess = PL_PASS_RESOURCE_ACCESS_READ_WRITE}
-                },
-                .atTextures = {
-                    {.tHandle = ptOcean->tDisplacement, .eStages = PL_SHADER_STAGE_COMPUTE, .eUsage = PL_TEXTURE_USAGE_STORAGE, .eAccess = PL_PASS_RESOURCE_ACCESS_WRITE}
-                }
-            };
-            gptGfx->consumer_barrier(ptCmd, PL_PIPELINE_STAGE_ALL, PL_PIPELINE_STAGE_COMPUTE, PL_BARRIER_SCOPE_ALL);
-            gptGfx->begin_compute_pass(ptCmd, &tResources);
-            struct { uint32_t uResolution, uPass; float fTime, fChoppiness; } tParams = {uResolution, uPass, (float)gptIO->dTime * ptOcean->tSettings.fFftSpeed, ptOcean->tSettings.fFftChoppiness};
-            plDynamicBinding tDynamic = pl__allocate_dynamic_data(gptData->ptDevice, sizeof(tParams));
-            memcpy(tDynamic.pcData, &tParams, sizeof(tParams));
-            gptGfx->bind_compute_shader(ptCmd, tShader);
-            gptGfx->bind_compute_bind_groups(ptCmd, tShader, 0, 1, &tBG, 1, &tDynamic);
-            const plDispatch tDispatch = {
-                .uGroupCountX     = uResolution,
-                .uGroupCountY     = 1,
-                .uGroupCountZ     = 1,
-                .uThreadPerGroupX = 256,
-                .uThreadPerGroupY = 1,
-                .uThreadPerGroupZ = 1
-            };
-            gptGfx->dispatch(ptCmd, 1, &tDispatch);
-            gptGfx->producer_barrier(ptCmd, PL_PIPELINE_STAGE_COMPUTE, PL_PIPELINE_STAGE_COMPUTE | PL_PIPELINE_STAGE_VERTEX | PL_PIPELINE_STAGE_FRAGMENT, PL_BARRIER_SCOPE_ALL);
-            gptGfx->end_compute_pass(ptCmd);
-        }
-        gptGfx->pop_debug_group(ptCmd);
-    }
 }

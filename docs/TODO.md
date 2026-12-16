@@ -16,7 +16,7 @@
 - [ ] Renderer: shadow update priorities
 - [ ] Renderer: better culling system
 - [ ] Renderer: reduce diffuse probe light leaking
-- [ ] Renderer: ocean clipmap
+- [x] Renderer: [ocean clipmap](water_clipmap.md)
 - [ ] Terrain: morphing
 - [ ] Terrain: fast temporary terrain
 - [ ] Draw: local merging

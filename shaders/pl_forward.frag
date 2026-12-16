@@ -191,6 +191,16 @@ layout(constant_id = 2) const int PL_FORWARD_LIGHT_TYPES = 7;
 layout(constant_id = 3) const int PL_FORWARD_CLOUDS = -1;
 layout(constant_id = 4) const int PL_FORWARD_ALPHA_MODE = -1;
 
+vec4
+pl_forward_fog(vec4 color, vec3 view)
+{
+    if(bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_HEIGHT_FOG))
+        return fog(color, view, tViewInfo.tData.tCameraPos.y);
+    if(bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_LINEAR_FOG))
+        return fogLinear(color, view);
+    return color;
+}
+
 float pl_forward_cloud_sun(vec3 position)
 {
     return PL_FORWARD_CLOUDS == 0 ? 1.0 : cloudSunTransmission(position);
@@ -221,6 +231,7 @@ void main()
     vec3 color = vec3(0);
 
     bool bWater = bool(material.iMaterialFlags & PL_MATERIAL_SHADER_FLAG_WATER);
+    bool bProbe = bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE);
     NormalInfo tNormalInfo;
     // Texture modulation cannot make a zero clearcoat factor contribute.
     if(material.fClearcoatFactor == 0.0)
@@ -240,56 +251,27 @@ void main()
     vec3 vraw = tViewInfo.tData.tCameraPos.xyz - tShaderIn.tWorldPosition.xyz;
     vec3 v = normalize(vraw);
 
-    vec3 waterReflection = vec3(0.0);
-    vec3 waterIllumination = vec3(0.0);
-    float waterFresnel = 0.0;
-    float waterReflectionOverride = 0.0;
-    float waterFoam = 0.0;
+    plWaterSurface waterSurface;
+    plWaterLight waterLight = plWaterLight(vec3(0.0), vec3(0.0), vec3(0.0), 0.0);
     if(bWater)
     {
-        // Share the analytic frame across detail normals, filtering and foam.
-        // Keep the unnormalized cross product for the original crest slope.
-        vec3 surfaceNormal, surface;
+        waterSurface = pl_water_surface(material.tWater, material.fNormalMapStrength, v, length(vraw), bProbe);
+        n = waterSurface.normal;
+        // The shared PBR path shades foam. Coverage is applied at composition.
+        tBaseColor.rgb = material.tWater.tFoamColorDebug.rgb;
+        if(material.tWater.tFoamColorDebug.w == 1.0)
         {
-            vec3 displacement, dx, dz;
-            pl_water_frame(tShaderIn.tWaterPosition, tGpuScene.tData.g_time,
-                material.tWater, displacement, dx, dz);
-            vec3 normal = cross(dz, dx);
-            surfaceNormal = length(normal) > 0.00001 ? normalize(normal) : vec3(0,1,0);
-            surface = vec3(-normal.xz / max(abs(normal.y), 0.05), displacement.y);
+            outColor = vec4(vec3(waterSurface.foam), 1.0);
+            return;
         }
-        mat2 pixelSteps = pl_water_pixel_differentials(surfaceNormal);
-        n = pl_water_normal(tShaderIn.tWaterPosition, tGpuScene.tData.g_time,
-            material.fNormalMapStrength, material.tWater, surfaceNormal, pixelSteps);
-        vec2 shoreSupport = vec2(0.0);
-        if(material.tWater.tShore.x > 0.0 && !bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
-            shoreSupport = pl_water_shore_support(tShaderIn.tWorldPosition, material.tWater);
-        // Pattern values lie in [0,1]. An all-one pattern gives a conservative
-        // coverage bound, so zero means no noise can produce a whitecap here.
-        float capSupport = pl_water_whitecaps(tShaderIn.tWorldPosition, material.tWater, vec3(1.0), surface);
-        vec3 foamPattern = vec3(0.5, 0.5, 0.67);
-        if(v.y > 0.0 && (shoreSupport.y > 0.0 || capSupport > 0.0))
-            foamPattern = pl_water_foam_pattern(tShaderIn.tWorldPosition, tGpuScene.tData.g_time, material.tWater, pixelSteps);
-        if(shoreSupport.y > 0.0)
-            waterFoam = pl_water_shore_foam(shoreSupport, material.tWater, foamPattern);
-        float whitecaps = capSupport * smoothstep(0.38, 0.72, foamPattern.x * 0.65 + foamPattern.y * 0.35) * foamPattern.z;
-        waterFoam = 1.0 - (1.0 - waterFoam) * (1.0 - whitecaps);
-        // Foam is a lit, rough surface layer, not an emissive white overlay.
-        tBaseColor.rgb = material.tWater.tFoamColorDebug.rgb; // Lit foam endpoint; coverage is applied once below.
-        n = normalize(mix(n, vec3(0.0, 1.0, 0.0), waterFoam * material.tWater.tAppearance.w));
-        if(v.y < 0.0)
-            n = -n;
+        if(!bProbe && material.tWater.tFoamColorDebug.w == 2.0)
+        {
+            outColor = vec4(vec3(pl_water_debug_depth(material.tWater.tShore.y)), 1.0);
+            return;
+        }
     }
 
     float NdotV = clampedDot(n, v);
-    if(bWater && material.tWater.tFoamColorDebug.w == 1.0) { outColor = vec4(vec3(waterFoam), 1.0); return; }
-    if(bWater && material.tWater.tFoamColorDebug.w == 2.0 && !bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
-    {
-        float depth = texelFetch(sampler2D(at2DTextures[nonuniformEXT(tViewInfo.tData.iTransmissionDepthIndex)], tSamplerNearestClamp), ivec2(gl_FragCoord.xy), 0).r;
-        vec3 delta = mat3(tViewInfo.tData.tCameraViewInv[0]) * (pl_water_view_position(gl_FragCoord.xy, max(depth, 0.0000001)) - pl_water_view_position(gl_FragCoord.xy, gl_FragCoord.z));
-        outColor = vec4(vec3(clamp(-delta.y / material.tWater.tShore.y, 0.0, 1.0)), 1.0);
-        return;
-    }
     // float TdotV = clampedDot(t, v);
     // float BdotV = clampedDot(b, v);
 
@@ -348,8 +330,9 @@ void main()
     }
 
     materialInfo.perceptualRoughness = clamp(materialInfo.perceptualRoughness, 0.0, 1.0);
+    float fresnelRoughness = materialInfo.perceptualRoughness;
     if(bWater)
-        materialInfo.perceptualRoughness = mix(max(materialInfo.perceptualRoughness, material.tWater.tAppearance.y), material.tWater.tAppearance.z, waterFoam);
+        pl_water_roughness(material.tWater, waterSurface, materialInfo.perceptualRoughness, fresnelRoughness);
     materialInfo.metallic = clamp(materialInfo.metallic, 0.0, 1.0);
 
     // Roughness is authored as perceptual roughness; as is convention,
@@ -361,12 +344,7 @@ void main()
     materialInfo.f90_dielectric = materialInfo.f90;
 
     if(bWater)
-    {
-        float waterIor = max(materialInfo.ior, 1.0);
-        vec3 refracted = refract(-v, n, v.y >= 0.0 ? 1.0 / waterIor : waterIor);
-        waterReflectionOverride = dot(refracted, refracted) < 0.001 ? 1.0 : 0.0;
-        waterFresnel = max(waterReflectionOverride, pl_fresnel_schlick(materialInfo.f0_dielectric.r, NdotV));
-    }
+        pl_water_interface(v, NdotV, materialInfo.ior, materialInfo.f0_dielectric.r, waterSurface);
 
     // LIGHTING
     vec3 f_specular_dielectric = vec3(0.0);
@@ -406,7 +384,7 @@ void main()
 
     // Only passes drawn after the background cloud composite need transport.
     // Probe captures composite clouds after all geometry instead.
-    bool bSurfaceClouds = PL_FORWARD_CLOUDS != 0 && !bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE) && (bWater || material.eAlphaMode == PL_SHADER_ALPHA_MODE_BLEND || bool(material.iMaterialFlags & (PL_MATERIAL_SHADER_FLAG_TRANSMISSION | PL_MATERIAL_SHADER_FLAG_VOLUME | PL_MATERIAL_SHADER_FLAG_DIFFUSE_TRANSMISSION)));
+    bool bSurfaceClouds = PL_FORWARD_CLOUDS != 0 && !bProbe && (bWater || material.eAlphaMode == PL_SHADER_ALPHA_MODE_BLEND || bool(material.iMaterialFlags & (PL_MATERIAL_SHADER_FLAG_TRANSMISSION | PL_MATERIAL_SHADER_FLAG_VOLUME | PL_MATERIAL_SHADER_FLAG_DIFFUSE_TRANSMISSION)));
     vec4 surfaceCloud = vec4(0.0, 0.0, 0.0, 1.0);
     if(bSurfaceClouds)
     {
@@ -441,8 +419,11 @@ void main()
     }
 
 
+    bool waterSky = bWater && v.y > 0.0 && tViewInfo.tData.iSkyViewLutIndex >= 0 &&
+        !bProbe;
+
     // Calculate lighting contribution from image based lighting source (IBL)
-    if(bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_USE_IBL) && tShaderIn.tSelectedProbes.w > 0u && !bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
+    if(bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_USE_IBL) && tShaderIn.tSelectedProbes.w > 0u && !bProbe)
     {
 
         // The CPU supplies up to three diffuse probes and an independent reflection probe.
@@ -460,6 +441,14 @@ void main()
         {
             f_specular_metal = getIBLRadianceGGX(n, v, materialInfo.perceptualRoughness, iMips2, tShaderIn.tWorldPosition.xyz, iClosestProbeIndex);
             f_specular_dielectric = f_specular_metal;
+        }
+
+        // Local probes retain nearby scenery. Blend the global capture with
+        // the live atmosphere, retaining more prefiltered clouds on rough water.
+        if(waterSky && iClosestProbeIndex == 0 && !bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_NO_REFLECTION_PROBES))
+        {
+            float liveWeight = 0.65 * (1.0 - materialInfo.perceptualRoughness);
+            f_specular_dielectric = mix(f_specular_dielectric, pl_water_sky(reflect(-v, n)), liveWeight);
         }
 
         // The diffuse sources' weights sum to one (the sky fills any remainder) and the
@@ -495,7 +484,7 @@ void main()
             vec3 f_metal_fresnel_ibl = getIBLGGXFresnel(n, v, materialInfo.perceptualRoughness, tBaseColor.rgb, 1.0, 0);
             f_metal_brdf_ibl = f_metal_fresnel_ibl * f_specular_metal;
         
-            vec3 f_dielectric_fresnel_ibl = getIBLGGXFresnel(n, v, materialInfo.perceptualRoughness, materialInfo.f0_dielectric, materialInfo.specularWeight, 0);
+            vec3 f_dielectric_fresnel_ibl = getIBLGGXFresnel(n, v, fresnelRoughness, materialInfo.f0_dielectric, materialInfo.specularWeight, 0);
             f_dielectric_brdf_ibl = mix(f_diffuse, f_specular_dielectric,  f_dielectric_fresnel_ibl);
 
             if(bool(material.iMaterialFlags & PL_MATERIAL_SHADER_FLAG_IRIDESCENCE))
@@ -521,12 +510,22 @@ void main()
             color += icolor;
             if(bWater)
             {
-                waterReflection += mix(f_dielectric_fresnel_ibl, vec3(1.0), waterReflectionOverride) * f_specular_dielectric;
+                // Match the reflected share to the one removed from transmission.
+                // The environment lookup has already accounted for roughness.
+                waterLight.reflection += waterSurface.fresnel * f_specular_dielectric;
                 // Diffuse convolution represents ambient radiance for a uniform
                 // environment. Use an uncolored upper-hemisphere sample.
-                waterIllumination += pl_sh_irradiance(atSH, vec3(0.0, 1.0, 0.0));
+                waterLight.ambient = pl_sh_irradiance(atSH, vec3(0.0, 1.0, 0.0));
             }
         }
+    }
+    else if(waterSky && bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_USE_IBL))
+    {
+        // A scene can have a live sky before its first probe is available.
+        if(!bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_NO_REFLECTION_PROBES))
+            waterLight.reflection = waterSurface.fresnel * pl_water_sky(reflect(-v, n));
+        if(!bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_NO_DIFFUSE_PROBES))
+            waterLight.ambient = pl_water_sky(vec3(0.0, 1.0, 0.0));
     }
 
     // ambient occlusion
@@ -535,14 +534,14 @@ void main()
     if(bool(material.iTextureMappingFlags & PL_HAS_OCCLUSION_MAP))
     {
         ao = texture(sampler2D(at2DTextures[nonuniformEXT(material.aiTextureIndices[PL_TEXTURE_OCCLUSION])], tSamplerLinearRepeat), pl_get_uv(PL_TEXTURE_OCCLUSION, tObjectInfo.tData.iMaterialIndex)).r;
-        waterReflection *= (1.0 + material.fOcclusionStrength * (ao - 1.0));
+        waterLight.reflection *= (1.0 + material.fOcclusionStrength * (ao - 1.0));
         color = color * (1.0 + material.fOcclusionStrength * (ao - 1.0)); 
     }
 
     // Screen AO affects ambient light only, before punctual/emissive contributions.
     if(material.eAlphaMode != PL_SHADER_ALPHA_MODE_BLEND &&
         !bool(material.iMaterialFlags & (PL_MATERIAL_SHADER_FLAG_TRANSMISSION | PL_MATERIAL_SHADER_FLAG_VOLUME | PL_MATERIAL_SHADER_FLAG_DIFFUSE_TRANSMISSION)) &&
-        !bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
+        !bProbe)
     {
         color *= pl_screen_ao();
     }
@@ -560,7 +559,7 @@ void main()
     const bool bContactShadows = bShadows && !bWater && tGpuScene.tData.tContactShadow.x > 0.0 &&
         material.eAlphaMode != PL_SHADER_ALPHA_MODE_BLEND &&
         !bool(material.iMaterialFlags & (PL_MATERIAL_SHADER_FLAG_TRANSMISSION | PL_MATERIAL_SHADER_FLAG_VOLUME | PL_MATERIAL_SHADER_FLAG_DIFFUSE_TRANSMISSION)) &&
-        !bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE);
+        !bProbe;
     vec3 contactViewPosition = vec3(0.0);
     if(bContactShadows)
     {
@@ -568,28 +567,10 @@ void main()
     }
 
     const bool bPunctual = bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_PUNCTUAL);
-    float waterSunTransmission = 1.0;
-    bool waterSunEvaluated = false;
+
     if(bPunctual)
     {
 
-        if(bWater && tGpuScene.tData.fIntensity > 0.0)
-        {
-            vec3 sunToSurface = normalize(tGpuScene.tData.tDirection);
-            float sunCosine = -sunToSurface.y;
-            if(sunCosine > 0.0)
-            {
-                float entry = 1.0 - pl_fresnel_schlick(materialInfo.f0_dielectric.r, sunCosine);
-                vec3 sun = tGpuScene.tData.fIntensity * tGpuScene.tData.tColor;
-                if(bShadows && tGpuScene.tData.iCastShadow > 0)
-                {
-                    waterSunTransmission = pl_forward_cloud_sun(tShaderIn.tWorldPosition);
-                    waterSunEvaluated = true;
-                    sun *= waterSunTransmission;
-                }
-                waterIllumination += sun * entry * pl_water_phase(dot(sunToSurface, v), material.tWater.tOptics.y);
-            }
-        }
         // A disabled sun contributes neither surface lighting nor shadows.
         if(tGpuScene.tData.fIntensity != 0.0 && any(notEqual(tGpuScene.tData.tColor, vec3(0.0))))
         {
@@ -599,7 +580,7 @@ void main()
             vec3 pointToLight = -tGpuScene.tData.tDirection;
 
             int iCascadeCount = tGpuScene.tData.iCascadeCount;
-            if(bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
+            if(bProbe)
             {
                 iCascadeCount = 1;
             }
@@ -620,7 +601,7 @@ void main()
                 float viewDepth = (inViewPos.z - tViewInfo.tData.fCameraNearZ) / tViewInfo.tData.fCameraRange;
 
                 vec4 tWorldPos2 = vec4(tShaderIn.tWorldPosition.xyz, 1.0);
-                if(!bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
+                if(!bProbe)
                 {
                     for(int j = 0; j < iCascadeCount - 1; j++)
                     {
@@ -657,7 +638,7 @@ void main()
 
                     
                     // if(abs(rawshadowCoord.x - pl_saturate(rawshadowCoord.x)) < 0.00001 && abs(rawshadowCoord.y - pl_saturate(rawshadowCoord.y)) < 0.00001 && abs(rawshadowCoord.z - pl_saturate(rawshadowCoord.z)) < 0.00001)
-                    if(!bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE) && cascadeIndex < (iCascadeCount - 1))
+                    if(!bProbe && cascadeIndex < (iCascadeCount - 1))
                     {
                         float splitStart = (cascadeIndex == 0) ? 0.0 : tViewInfo.tData.afCascadeSplits[cascadeIndex - 1];
                         float splitEnd   = tViewInfo.tData.afCascadeSplits[cascadeIndex];
@@ -704,20 +685,18 @@ void main()
             vec3 dielectric_fresnel = pl_fresnel_schlick(materialInfo.f0_dielectric * materialInfo.specularWeight, materialInfo.f90_dielectric, abs(VdotH));
             vec3 metal_fresnel = pl_fresnel_schlick(tBaseColor.rgb, vec3(1.0), abs(VdotH));
 
+            vec3 intensity = tGpuScene.tData.fIntensity * tGpuScene.tData.tColor;
+            float entryCosine = v.y >= 0.0 ? NdotL : clampedDot(-n, l);
+            bool lightWater = bWater && l.y > 0.0 && entryCosine > 0.0;
+            if((NdotL > 0.0 || lightWater) && bShadows && tGpuScene.tData.iCastShadow > 0)
+                intensity *= pl_forward_cloud_sun(tShaderIn.tWorldPosition);
+
+            if(lightWater)
+                pl_water_sun(waterSurface, v, l, entryCosine, materialInfo.f0_dielectric.r,
+                             material.tWater.tOptics.y, shadow * intensity, waterLight);
 
             if (NdotL > 0.0)
             {
-                
-                vec3 intensity = tGpuScene.tData.fIntensity * tGpuScene.tData.tColor;
-                if(bShadows && tGpuScene.tData.iCastShadow > 0)
-                {
-                    // The volume and surface share the same receiver and sun.
-                    // In particular, do not repeat an out-of-cache shadow march.
-                    intensity *= waterSunEvaluated ? waterSunTransmission :
-                        pl_forward_cloud_sun(tShaderIn.tWorldPosition);
-                }
-
-
                 vec3 l_diffuse = shadow * intensity * NdotL * pl_brdf_diffuse(tBaseColor.rgb);
                 vec3 l_specular_dielectric = vec3(0.0);
                 vec3 l_specular_metal = vec3(0.0);
@@ -804,7 +783,7 @@ void main()
                 l_color = mix(l_color, l_clearcoat_brdf, clearcoatFactor * clearcoatFresnel);
                 color += l_color;
                 if(bWater)
-                    waterReflection += dielectric_fresnel * l_specular_dielectric;
+                    waterLight.reflection += dielectric_fresnel * l_specular_dielectric;
             }
         }
 
@@ -956,7 +935,7 @@ void main()
                 l_color = mix(l_color, l_clearcoat_brdf, clearcoatFactor * clearcoatFresnel);
                 color += l_color;
                 if(bWater)
-                    waterReflection += dielectric_fresnel * l_specular_dielectric;
+                    waterLight.reflection += dielectric_fresnel * l_specular_dielectric;
             }
         }
 
@@ -1100,7 +1079,7 @@ void main()
                 l_color = mix(l_color, l_clearcoat_brdf, clearcoatFactor * clearcoatFresnel);
                 color += l_color;
                 if(bWater)
-                    waterReflection += dielectric_fresnel * l_specular_dielectric;
+                    waterLight.reflection += dielectric_fresnel * l_specular_dielectric;
             }
         }
 
@@ -1256,7 +1235,7 @@ void main()
                 l_color = mix(l_color, l_clearcoat_brdf, clearcoatFactor * clearcoatFresnel);
                 color += l_color;
                 if(bWater)
-                    waterReflection += dielectric_fresnel * l_specular_dielectric;
+                    waterLight.reflection += dielectric_fresnel * l_specular_dielectric;
             }
         }
 
@@ -1282,64 +1261,22 @@ void main()
     }
 
     color = f_emissive * (1.0 - clearcoatFactor * clearcoatFresnel) + color;
-    if(bWater && bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
-    {
-        // Captures have no transmission snapshot: use the same medium at its
-        // maximum distance instead of reverting to a tinted diffuse surface.
-        plWaterVolume deepWater = pl_water_integrate(
-            pl_water_absorption(material.tWater.tAbsorption.rgb, material.tWater.tAbsorption.a),
-            material.tWater.tScattering.rgb * material.tWater.tScattering.a,
-            material.tWater.tOptics.x, waterIllumination);
-        color = mix(waterReflection + (1.0 - waterFresnel) * deepWater.scattering, color, waterFoam);
-    }
-    outColor.rgb = color.rgb;
-    outColor.a = tBaseColor.a;
-    if(bWater) outColor.a = 1.0;
+    if(bWater && bProbe)
+        color = pl_water_probe_color(material.tWater, waterSurface, waterLight, color);
 
-    vec3 waterFogScatter = vec3(0.0);
-    vec3 waterFogTransmission = vec3(1.0);
-    if(bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_HEIGHT_FOG))
-    {
-        if(bWater)
-        {
-            waterFogScatter = fog(vec4(0.0, 0.0, 0.0, 1.0), vraw, tViewInfo.tData.tCameraPos.y).rgb;
-            waterFogTransmission = fog(vec4(1.0), vraw, tViewInfo.tData.tCameraPos.y).rgb - waterFogScatter;
-        }
-        outColor = fog(outColor, vraw, tViewInfo.tData.tCameraPos.y);
-    }
-    else if(bool(PL_SCENE_SHADER_FLAGS & PL_SCENE_FLAG_LINEAR_FOG))
-    {
-        if(bWater)
-        {
-            waterFogScatter = fogLinear(vec4(0.0, 0.0, 0.0, 1.0), vraw).rgb;
-            waterFogTransmission = fogLinear(vec4(1.0), vraw).rgb - waterFogScatter;
-        }
-        outColor = fogLinear(outColor, vraw);
-    }
+    outColor = pl_forward_fog(vec4(color, bWater ? 1.0 : tBaseColor.a), vraw);
 
-    // Composite after fog: the scene snapshot already contains fog, so applying
-    // it again to transmitted light would fog the bed twice.
-    if(bWater && !bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
+    if(bWater && !bProbe)
     {
-        float pathLength;
-        float totalReflection;
-        vec3 transmitted = pl_water_refraction(n, v, materialInfo.ior, pathLength, totalReflection, material.tWater);
-        float fresnel = max(totalReflection, waterFresnel);
-        plWaterVolume volume = pl_water_integrate(pl_water_absorption(material.tWater.tAbsorption.rgb, material.tWater.tAbsorption.a), material.tWater.tScattering.rgb * material.tWater.tScattering.a, pathLength, waterIllumination);
-        vec3 coverage = mix(vec3(1.0) - (1.0 - fresnel) * volume.transmittance, vec3(1.0), waterFoam);
-        int waterDebug = int(material.tWater.tFoamColorDebug.w);
-        if(waterDebug == 4) { outColor = vec4(transmitted, 1.0); return; }
-        if(waterDebug == 5) { outColor = vec4(waterReflection, 1.0); return; }
-        if(waterDebug == 6) { outColor = vec4(coverage, 1.0); return; }
-        if(waterDebug == 7) { outColor = vec4(volume.transmittance, 1.0); return; }
-        if(waterDebug == 8) { outColor = vec4(volume.scattering, 1.0); return; }
-        // The snapshot already contains foreground clouds. Remove this segment
-        // before mixing with the surface; the shared final composite restores it.
-        // Below the transmittance floor the background is no longer recoverable.
-        vec3 behindCloud = max(transmitted - surfaceCloud.rgb, vec3(0.0)) / max(surfaceCloud.a, 0.005);
-        vec3 waterColor = pl_water_composite(behindCloud, waterReflection, volume, fresnel, waterFogScatter, waterFogTransmission);
-        outColor.rgb = mix(waterColor, outColor.rgb, waterFoam);
-        outColor.a = 1.0; // Background is already included; do not alpha blend it twice.
+        // Recover the fog contribution and transmission from black and white
+        // so the background snapshot receives fog only once.
+        vec3 fogScatter = pl_forward_fog(vec4(0.0, 0.0, 0.0, 1.0), vraw).rgb;
+        vec3 fogTransmission = pl_forward_fog(vec4(1.0), vraw).rgb - fogScatter;
+        bool debugView;
+        outColor = pl_water_resolve(material.tWater, waterSurface, waterLight, v, length(vraw),
+                                    outColor.rgb, surfaceCloud, fogScatter, fogTransmission, debugView);
+        if(debugView)
+            return;
     }
 
     if(tGpuScene.tData.bCascadeDebug == 1)

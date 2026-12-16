@@ -569,7 +569,8 @@ enum _plObjectFlags
     PL_OBJECT_FLAGS_CAST_SHADOW    = 1 << 1,
     PL_OBJECT_FLAGS_RECEIVE_SHADOW = 1 << 2,
     PL_OBJECT_FLAGS_OUTLINE        = 1 << 3,
-    PL_OBJECT_FLAGS_DIRTY          = 1 << 4
+    PL_OBJECT_FLAGS_DIRTY          = 1 << 4,
+    PL_OBJECT_FLAGS_WATER_CLIPMAP  = 1 << 5  // horizontal ocean at world Y, for a single water submesh
 };
 
 enum _plRenderSceneFlags

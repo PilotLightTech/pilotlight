@@ -1,9 +1,10 @@
 #version 450
 #extension GL_ARB_separate_shader_objects : enable
 
-#include "pl_shader_interop_renderer.h"
-#define PL_VIEW_SET_LOCATION 0
+#extension GL_EXT_nonuniform_qualifier : enable
+#include "pl_bg_scene.inc"
 #include "pl_bg_view.inc"
+#include "pl_water.glsl"
 
 //-----------------------------------------------------------------------------
 // [SECTION] dynamic bind group
@@ -35,6 +36,13 @@ void main()
 {
     vec4 inPosition  = vec4(inPos, 1.0);
     vec4 pos = tObjectInfo.tData.tModel * inPosition;
+    if(tObjectInfo.tData.fWaterClipmapStep > 0.0)
+    {
+        vec2 p;
+        plGpuWater water = tMaterialInfo.atMaterials[tObjectInfo.tData.iMaterialIndex].tWater;
+        pos = vec4(pl_water_clipmap_position(inPos, tObjectInfo.tData.fWaterClipmapStep, tObjectInfo.tData.tModel[3].y,
+            tViewInfo.tData.tCameraPos.xz, tGpuScene.tData.g_time, water, p), 1);
+    }
     gl_Position = tViewInfo.tData.tCameraViewProjection[0] * pos;
     tShaderOut.uID = tObjectInfo.tData.uID;
     tShaderOut.tMousePos = tObjectInfo.tData.tMousePos.xy;

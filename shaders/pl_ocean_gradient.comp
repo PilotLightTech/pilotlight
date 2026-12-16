@@ -1,0 +1,46 @@
+#version 450
+
+#include "pl_water_foam.glsl"
+
+// Build the surface frame once per FFT texel, before mip filtering.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(rgba32f, set = 0, binding = 0) uniform readonly image2D displacement;
+layout(rgba16f, set = 0, binding = 1) uniform image2D gradient;
+layout(set = 3, binding = 0) uniform Params
+{
+    vec4 capThresholds;
+    vec2 compressionRange;
+    float inverseDiameter; // 1 / (2 * texel length)
+    float crestReference;
+    float foamRetention;
+} params;
+
+void main()
+{
+    // All supported FFT sizes are powers of two and multiples of eight.
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 mask = imageSize(displacement) - 1;
+    vec3 dx = imageLoad(displacement, (p + ivec2(1,0)) & mask).xyz
+            - imageLoad(displacement, (p - ivec2(1,0)) & mask).xyz;
+    vec3 dz = imageLoad(displacement, (p + ivec2(0,1)) & mask).xyz
+            - imageLoad(displacement, (p - ivec2(0,1)) & mask).xyz;
+    dx = vec3(1,0,0) + dx * params.inverseDiameter;
+    dz = vec3(0,0,1) + dz * params.inverseDiameter;
+
+    vec3 normal = cross(dz, dx);
+    vec2 slope = -normal.xz / max(abs(normal.y), 0.05);
+    // Evaluate compression and crest coverage before filtering. This frees
+    // a channel for the second moment without a second texture or mip pass.
+    float compression = smoothstep(params.compressionRange.x, params.compressionRange.y, 1.0 - normal.y);
+    float coverage = compression * pl_water_crest_support(slope, imageLoad(displacement, p).y,
+        params.crestReference, params.capThresholds);
+
+    // Each invocation owns one undisplaced water parcel. Its previous foam
+    // follows the displaced parcel, with no cross-texel reads or extra image.
+    if(params.foamRetention > 0.0)
+        coverage = max(coverage, imageLoad(gradient, p).a * params.foamRetention);
+
+    // Bound nearly vertical folds so one texel cannot dominate a whole mip.
+    slope *= inversesqrt(max(1.0, 0.25 * dot(slope, slope)));
+    imageStore(gradient, p, vec4(slope, dot(slope, slope), coverage));
+}
