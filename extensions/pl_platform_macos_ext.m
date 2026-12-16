@@ -185,6 +185,11 @@ struct _plWindowData
     bool                  bClosePending;
     NSTitlebarAccessoryViewController* ptTitleAccessory;
     NSWindowTitleVisibility tOriginalTitleVisibility;
+
+    // borderless fullscreen restores these when leaving
+    bool                  bFullscreen;
+    NSWindowStyleMask     tWindowedStyle;
+    NSRect                tWindowedFrame;
 };
 
 static NSColor*
@@ -294,6 +299,15 @@ pl__caption_color(uint32_t uColor)
 @end
 
 @interface plKeyEventResponder : NSView <NSTextInputClient>
+@end
+
+// Borderless windows can't become key by default; fullscreen still needs keyboard input (as in GLFW).
+@interface plNSWindow : NSWindow
+@end
+
+@implementation plNSWindow
+- (BOOL)canBecomeKeyWindow  { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
 @end
 
 // Undocumented methods for creating cursors. (from Dear ImGui)
@@ -1004,7 +1018,7 @@ pl_window_create(plWindowDesc tDesc, plWindow** pptWindowOut)
         [ptData->ptCpuView addSubview:ptData->ptKeyResponder];
     }
 
-    ptData->ptNativeWindow = [[NSWindow windowWithContentViewController:ptData->ptViewController] retain];
+    ptData->ptNativeWindow = [[plNSWindow windowWithContentViewController:ptData->ptViewController] retain];
     if(!ptData->ptNativeWindow)
     {
         [ptData->ptInputContext release];
@@ -1104,20 +1118,26 @@ pl_window_acquire_surface_image(plWindowSurface* ptSurface, plWindowSurfaceImage
     uint32_t uHeight = (uint32_t)tBackingBounds.size.height;
 
     uint32_t uPixelsNeeded = uWidth * uHeight;
-    bool bResizeNeeded = uPixelsNeeded > ptImageCocoa->uPixelCapacity;
 
-    if(bResizeNeeded)
+    // the CGImage bakes in its width/height, so rebuild it whenever the size changes (a shrink
+    // would otherwise draw the smaller frame with the old row pitch); the pixel buffer is only
+    // reallocated when it has to grow
+    if(!ptImageCocoa->image || uWidth != ptImageCocoa->uWidth || uHeight != ptImageCocoa->uHeight)
     {
-        if(ptImageCocoa->pPixels)
+        if(ptImageCocoa->image)
         {
-            PL_FREE(ptImageCocoa->pPixels);
             CGImageRelease(ptImageCocoa->image);
             CGDataProviderRelease(ptImageCocoa->provider);
             CGColorSpaceRelease(ptImageCocoa->colorSpace);
         }
-        ptImageCocoa->pPixels = PL_ALLOC(uPixelsNeeded * sizeof(uint32_t));
-        memset(ptImageCocoa->pPixels, 0, uPixelsNeeded * sizeof(uint32_t));
-        ptImageCocoa->uPixelCapacity = uPixelsNeeded;
+        if(uPixelsNeeded > ptImageCocoa->uPixelCapacity)
+        {
+            if(ptImageCocoa->pPixels)
+                PL_FREE(ptImageCocoa->pPixels);
+            ptImageCocoa->pPixels = PL_ALLOC(uPixelsNeeded * sizeof(uint32_t));
+            memset(ptImageCocoa->pPixels, 0, uPixelsNeeded * sizeof(uint32_t));
+            ptImageCocoa->uPixelCapacity = uPixelsNeeded;
+        }
 
         ptImageCocoa->colorSpace = CGColorSpaceCreateDeviceRGB();
         ptImageCocoa->provider = CGDataProviderCreateWithData(NULL, ptImageCocoa->pPixels, uHeight * uWidth * sizeof(uint32_t), NULL);
@@ -1199,11 +1219,54 @@ pl_window_set_raw_mouse_input(plWindow* ptWindow, bool bValue)
     return !bValue;
 }
 
+// Borderless fullscreen (as in GLFW): no frame, above the menu bar, covering the screen;
+// leaving it restores the saved style and frame. iMonitor is an index into
+// NSScreen.screens, -1 = the screen the window is on.
 bool
 pl_window_set_fullscreen(plWindow* ptWindow, const plFullScreenDesc* ptDesc)
 {
-    (void)ptWindow;
-    return ptDesc && ptDesc->tMode == PL_FULLSCREEN_MODE_NONE;
+    if(!ptWindow || !ptDesc || ![NSThread isMainThread])
+        return false;
+    if(ptDesc->tMode == PL_FULLSCREEN_MODE_EXCLUSIVE) // would need display mode changes
+        return false;
+    plWindowData* ptData = ptWindow->_pBackendData;
+    NSWindow* ptNative = ptData->ptNativeWindow;
+    if(ptNative.styleMask & NSWindowStyleMaskFullScreen) // native fullscreen owns the style mask
+        return false;
+
+    if(ptDesc->tMode == PL_FULLSCREEN_MODE_NONE)
+    {
+        if(!ptData->bFullscreen)
+            return true;
+        ptData->bFullscreen = false;
+        ptNative.styleMask = ptData->tWindowedStyle;
+        [ptNative makeFirstResponder:ptData->ptKeyResponder]; // style changes can clear it
+        ptNative.level = NSNormalWindowLevel;
+        ptNative.hasShadow = YES;
+        [ptNative setFrame:ptData->tWindowedFrame display:YES];
+        return true;
+    }
+
+    NSScreen* ptScreen = ptNative.screen ?: NSScreen.mainScreen;
+    if(ptDesc->iMonitor >= 0)
+    {
+        if((NSUInteger)ptDesc->iMonitor >= NSScreen.screens.count)
+            return false;
+        ptScreen = NSScreen.screens[(NSUInteger)ptDesc->iMonitor];
+    }
+    if(!ptData->bFullscreen)
+    {
+        ptData->tWindowedStyle = ptNative.styleMask;
+        ptData->tWindowedFrame = ptNative.frame;
+        ptData->bFullscreen = true;
+    }
+    ptNative.styleMask = NSWindowStyleMaskBorderless;
+    [ptNative makeFirstResponder:ptData->ptKeyResponder]; // style changes can clear it
+    ptNative.level = NSMainMenuWindowLevel + 1;
+    ptNative.hasShadow = NO;
+    [ptNative setFrame:ptScreen.frame display:YES];
+    [ptNative makeKeyAndOrderFront:nil];
+    return true;
 }
 
 bool
@@ -1306,7 +1369,7 @@ pl_window_get_capabilities(void)
 
     static const plFullScreenMode atSupportedScreenModes[] = {
         PL_FULLSCREEN_MODE_NONE,
-        PL_FULLSCREEN_MODE_EXCLUSIVE
+        PL_FULLSCREEN_MODE_BORDERLESS
     };
 
     tCapabilities.uCursorModeCount = 1;

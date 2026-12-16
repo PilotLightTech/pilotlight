@@ -183,7 +183,7 @@ typedef struct _plWindowData
     uint32_t          uIconLength;
     int               iFrameWidth, iFrameHeight;
     int               iHover, iPressed;
-    bool              bActive, bMaximized, bWmDrag, bShown;
+    bool              bActive, bMaximized, bWmDrag, bShown, bFullscreen;
     xcb_cursor_t      atResizeCursors[9];
     int               iCursor;
     xcb_timestamp_t   tLastClick;
@@ -212,6 +212,8 @@ static xcb_atom_t pl__intern_atom(const char* pcName);
 static void pl__x11_paint_caption(plWindowData* ptData);
 static bool pl__x11_caption_event(xcb_generic_event_t* ptEvent);
 static bool pl__x11_set_decoration(plWindow* ptWindow, const plWindowTitleBarDesc* ptDesc);
+static void pl__x11_apply_fullscreen(plWindow* ptWindow);
+static bool pl__x11_wm_supports(const char* pcName);
 
 void*
 pl_platform_setup(void)
@@ -520,6 +522,7 @@ pl_window_show(plWindow* ptWindow)
     xcb_map_window(ptData->ptConnection, ptData->tWindow);
     if(ptData->tFrame) xcb_map_window(ptData->ptConnection, ptData->tFrame);
     xcb_flush(ptData->ptConnection);
+    if(ptData->bFullscreen) pl__x11_apply_fullscreen(ptWindow); // monitor choice needs a mapped window
 }
 
 plWindowResult
@@ -672,7 +675,15 @@ pl_window_set_raw_mouse_input(plWindow* ptWindow, bool bValue)
 bool
 pl_window_set_fullscreen(plWindow* ptWindow, const plFullScreenDesc* tDesc)
 {
-    return tDesc->tMode == PL_FULLSCREEN_MODE_NONE;
+    if(tDesc->tMode == PL_FULLSCREEN_MODE_EXCLUSIVE) // would need RandR video mode changes
+        return false;
+    if(tDesc->tMode == PL_FULLSCREEN_MODE_BORDERLESS && !pl__x11_wm_supports("_NET_WM_STATE_FULLSCREEN"))
+        return false;
+    plWindowData* ptData = ptWindow->_pBackendData;
+    ptData->bFullscreen = tDesc->tMode == PL_FULLSCREEN_MODE_BORDERLESS;
+    ptWindow->_iRequestedMonitor = tDesc->iMonitor;
+    pl__x11_apply_fullscreen(ptWindow);
+    return true;
 }
 
 const plWindowCapabilities*
@@ -694,7 +705,7 @@ pl_window_get_capabilities(void)
 
     static const plFullScreenMode atSupportedScreenModes[] = {
         PL_FULLSCREEN_MODE_NONE,
-        PL_FULLSCREEN_MODE_EXCLUSIVE
+        PL_FULLSCREEN_MODE_BORDERLESS
     };
 
     tCapabilities.atCursorModes = atSupportedCursorModes;
@@ -1106,13 +1117,52 @@ pl__x11_wm_request(plWindowData* ptData, const char* pcName, uint32_t a, uint32_
     xcb_client_message_event_t tEvent = {0};
     tEvent.response_type = XCB_CLIENT_MESSAGE;
     tEvent.format = 32;
-    tEvent.window = ptData->tFrame;
+    tEvent.window = ptData->tFrame ? ptData->tFrame : ptData->tWindow; // the WM-managed top level
     tEvent.type = pl__intern_atom(pcName);
     tEvent.data.data32[0] = a; tEvent.data.data32[1] = b;
     tEvent.data.data32[2] = c; tEvent.data.data32[3] = d; tEvent.data.data32[4] = e;
     xcb_send_event(ptData->ptConnection, false, gptPlatformExtCtx->ptScreen->root,
         XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char*)&tEvent);
     xcb_flush(ptData->ptConnection);
+}
+
+// Borderless fullscreen is the WM's _NET_WM_STATE_FULLSCREEN on the top-level window.
+// Before mapping, the WM reads the initial state from the property; afterwards it only
+// honors client messages. iMonitor is an Xinerama monitor index (_NET_WM_FULLSCREEN_MONITORS).
+static void
+pl__x11_apply_fullscreen(plWindow* ptWindow)
+{
+    plWindowData* p = ptWindow->_pBackendData;
+    xcb_connection_t* c = p->ptConnection;
+    const xcb_atom_t tFullscreen = pl__intern_atom("_NET_WM_STATE_FULLSCREEN");
+    if(!p->bShown)
+    {
+        const xcb_window_t tTopLevel = p->tFrame ? p->tFrame : p->tWindow;
+        if(p->bFullscreen)
+            xcb_change_property(c, XCB_PROP_MODE_REPLACE, tTopLevel, pl__intern_atom("_NET_WM_STATE"), XCB_ATOM_ATOM, 32, 1, &tFullscreen);
+        else
+            xcb_delete_property(c, tTopLevel, pl__intern_atom("_NET_WM_STATE"));
+        xcb_flush(c);
+        return;
+    }
+    if(p->bFullscreen && ptWindow->_iRequestedMonitor >= 0)
+    {
+        const uint32_t m = (uint32_t)ptWindow->_iRequestedMonitor;
+        pl__x11_wm_request(p, "_NET_WM_FULLSCREEN_MONITORS", m, m, m, m, 1);
+    }
+    pl__x11_wm_request(p, "_NET_WM_STATE", p->bFullscreen ? 1 : 0, tFullscreen, 0, 1, 0); // 1 = add, 0 = remove
+}
+
+// In fullscreen the content window covers the whole frame, hiding the caption and border.
+static void
+pl__x11_layout_frame(plWindowData* p)
+{
+    const bool f = p->bFullscreen;
+    const int x = f ? 0 : PL_X11_BORDER, y = f ? 0 : (int)p->tTitleBar.uHeight;
+    const int w = p->iFrameWidth - 2 * x, h = p->iFrameHeight - y - x;
+    uint32_t values[] = {(uint32_t)x, (uint32_t)y, (uint32_t)(w > 0 ? w : 1), (uint32_t)(h > 0 ? h : 1)};
+    xcb_configure_window(p->ptConnection, p->tWindow,
+        XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, values);
 }
 
 static bool
@@ -1276,6 +1326,7 @@ pl__x11_set_decoration(plWindow* ptWindow, const plWindowTitleBarDesc* ptDesc)
             p->tFrame = XCB_NONE;
             p->iDrag = -1; p->iHover = p->iPressed = 0; p->bWmDrag = false;
             if(p->bShown) xcb_map_window(c, p->tWindow);
+            if(p->bFullscreen) pl__x11_apply_fullscreen(ptWindow); // the content window is the top level again
         }
         return true;
     }
@@ -1344,6 +1395,7 @@ pl__x11_set_decoration(plWindow* ptWindow, const plWindowTitleBarDesc* ptDesc)
         XFlush(gptPlatformExtCtx->ptDisplay);
     }
     xcb_flush(c);
+    if(bNew && p->bFullscreen) pl__x11_apply_fullscreen(ptWindow); // the new frame is the top level
     return true;
 }
 
@@ -1400,9 +1452,7 @@ pl__x11_caption_event(xcb_generic_event_t* event)
         {
             xcb_configure_notify_event_t* e = (void*)event;
             p->iFrameWidth = e->width; p->iFrameHeight = e->height;
-            int w = e->width - 2 * PL_X11_BORDER, h = e->height - (int)p->tTitleBar.uHeight - PL_X11_BORDER;
-            uint32_t size[] = {(uint32_t)(w > 0 ? w : 1), (uint32_t)(h > 0 ? h : 1)};
-            xcb_configure_window(c, p->tWindow, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
+            pl__x11_layout_frame(p);
             // Only the child's ConfigureNotify publishes content resize events.
             pl__x11_paint_caption(p);
             break;
@@ -1412,13 +1462,21 @@ pl__x11_caption_event(xcb_generic_event_t* event)
             if(((xcb_property_notify_event_t*)event)->atom != pl__intern_atom("_NET_WM_STATE")) break;
             xcb_get_property_reply_t* r = xcb_get_property_reply(c, xcb_get_property(c, false, p->tFrame,
                 pl__intern_atom("_NET_WM_STATE"), XCB_ATOM_ATOM, 0, 64), NULL);
+            const bool bWasFullscreen = p->bFullscreen;
             p->bMaximized = false;
+            p->bFullscreen = false; // the WM can also toggle fullscreen (e.g. a keyboard shortcut)
             if(r && r->format == 32)
             {
                 xcb_atom_t* atoms = xcb_get_property_value(r);
                 xcb_atom_t max = pl__intern_atom("_NET_WM_STATE_MAXIMIZED_VERT");
-                for(int i = 0; i < xcb_get_property_value_length(r) / 4; i++) p->bMaximized |= atoms[i] == max;
+                xcb_atom_t full = pl__intern_atom("_NET_WM_STATE_FULLSCREEN");
+                for(int i = 0; i < xcb_get_property_value_length(r) / 4; i++)
+                {
+                    p->bMaximized |= atoms[i] == max;
+                    p->bFullscreen |= atoms[i] == full;
+                }
             }
+            if(p->bFullscreen != bWasFullscreen) pl__x11_layout_frame(p);
             free(r); pl__x11_paint_caption(p); break;
         }
         case XCB_FOCUS_IN: case XCB_FOCUS_OUT:
