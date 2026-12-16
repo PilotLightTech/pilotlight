@@ -602,7 +602,7 @@ typedef union _plWindowAttributeValue
 typedef struct _plFullScreenDesc
 {
     plFullScreenMode tMode;
-    int              iMonitor; // -1 = automatic
+    int              iMonitor; // -1 = automatic; otherwise a backend-defined monitor index
 } plFullScreenDesc;
 
 typedef struct _plWindowCapabilities

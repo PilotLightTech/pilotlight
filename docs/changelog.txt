@@ -16,6 +16,7 @@ away, please see git history for details.
                       (window     v2.2.0)      -added resize/close window callbacks
                                                -added "set_icon(...)" & "set_title_bar(...)" (custom title bars)
                                                -fixed "PL_FULLSCREEN_MODE_COUNT" enum name
+                                               -implemented "PL_FULLSCREEN_MODE_BORDERLESS" (win32, linux, macos)
                       (ecs        v3.0.0)      -removed default library
                                                -added new component registration requirements (serialization)
                                                -added plEntityId (persistent identification)

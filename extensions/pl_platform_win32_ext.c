@@ -113,6 +113,11 @@ typedef struct _plWindowDecorationData
     bool                 bCustomTitleBar;
     int                  iHoveredButton;
     int                  iPressedButton;
+
+    // borderless fullscreen restores these when leaving
+    bool                 bFullscreen;
+    LONG_PTR             tWindowedStyle;
+    WINDOWPLACEMENT      tWindowedPlacement;
 } plWindowDecorationData;
 
 //-----------------------------------------------------------------------------
@@ -1533,10 +1538,72 @@ pl_window_set_raw_mouse_input(plWindow* ptWindow, bool bValue)
     return !bValue;
 }
 
+typedef struct _plMonitorSearch
+{
+    int      iTarget;
+    int      iIndex;
+    HMONITOR tMonitor;
+} plMonitorSearch;
+
+static BOOL CALLBACK
+pl__find_monitor(HMONITOR tMonitor, HDC tDc, LPRECT ptRect, LPARAM tParam)
+{
+    plMonitorSearch* ptSearch = (plMonitorSearch*)tParam;
+    if(ptSearch->iIndex++ != ptSearch->iTarget)
+        return TRUE;
+    ptSearch->tMonitor = tMonitor;
+    return FALSE;
+}
+
+// Borderless fullscreen drops the frame styles and covers the monitor; leaving it
+// restores the saved style and placement (including maximized). iMonitor is an
+// index in EnumDisplayMonitors order, -1 = the monitor the window is on.
 bool
 pl_window_set_fullscreen(plWindow* ptWindow, const plFullScreenDesc* tDesc)
 {
-    return tDesc->tMode == PL_FULLSCREEN_MODE_NONE;
+    if(tDesc->tMode == PL_FULLSCREEN_MODE_EXCLUSIVE) // would need display mode changes
+        return false;
+    HWND tHandle = ptWindow->_pBackendData;
+    plWindowDecorationData* ptData = pl__window_decoration_data(ptWindow);
+    if(!ptData)
+        return false;
+
+    if(tDesc->tMode == PL_FULLSCREEN_MODE_NONE)
+    {
+        if(!ptData->bFullscreen)
+            return true;
+        ptData->bFullscreen = false;
+        SetWindowLongPtrW(tHandle, GWL_STYLE, ptData->tWindowedStyle);
+        SetWindowPlacement(tHandle, &ptData->tWindowedPlacement);
+        return SetWindowPos(tHandle, NULL, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED) != 0;
+    }
+
+    HMONITOR tMonitor = MonitorFromWindow(tHandle, MONITOR_DEFAULTTONEAREST);
+    if(tDesc->iMonitor >= 0)
+    {
+        plMonitorSearch tSearch = {.iTarget = tDesc->iMonitor};
+        EnumDisplayMonitors(NULL, NULL, pl__find_monitor, (LPARAM)&tSearch);
+        if(!tSearch.tMonitor)
+            return false;
+        tMonitor = tSearch.tMonitor;
+    }
+    MONITORINFO tInfo = {.cbSize = sizeof(MONITORINFO)};
+    if(!GetMonitorInfoW(tMonitor, &tInfo))
+        return false;
+
+    if(!ptData->bFullscreen)
+    {
+        ptData->tWindowedStyle = GetWindowLongPtrW(tHandle, GWL_STYLE);
+        ptData->tWindowedPlacement.length = sizeof(WINDOWPLACEMENT);
+        GetWindowPlacement(tHandle, &ptData->tWindowedPlacement);
+        // like GLFW's undecorated style: keep the system menu & minimize box so the taskbar still works
+        SetWindowLongPtrW(tHandle, GWL_STYLE, (ptData->tWindowedStyle & ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX)) | WS_POPUP);
+        ptData->bFullscreen = true;
+    }
+    const RECT tRect = tInfo.rcMonitor;
+    return SetWindowPos(tHandle, HWND_TOP, tRect.left, tRect.top, tRect.right - tRect.left, tRect.bottom - tRect.top,
+        SWP_NOOWNERZORDER | SWP_FRAMECHANGED) != 0;
 }
 
 const plWindowCapabilities*
@@ -1546,7 +1613,7 @@ pl_window_get_capabilities(void)
 
     tCapabilities.uCursorModeCount = 1;
     tCapabilities.uAttributeCount = 10;
-    tCapabilities.uFullScreenModeCount = 1;
+    tCapabilities.uFullScreenModeCount = 2;
 
     static const plWindowAttribute atSupportedAttributes[] = {
         PL_WINDOW_ATTRIBUTE_SIZE, PL_WINDOW_ATTRIBUTE_POSITION,
@@ -1561,7 +1628,8 @@ pl_window_get_capabilities(void)
     };
 
     static const plFullScreenMode atSupportedScreenModes[] = {
-        PL_FULLSCREEN_MODE_NONE
+        PL_FULLSCREEN_MODE_NONE,
+        PL_FULLSCREEN_MODE_BORDERLESS
     };
 
     tCapabilities.atCursorModes = atSupportedCursorModes;
