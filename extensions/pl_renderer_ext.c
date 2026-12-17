@@ -436,9 +436,13 @@ pl__renderer_prepare_decals(plScene* ptScene)
         if(!isfinite(fDet) || fabsf(fDet) < 1e-8f)
             continue; // A collapsed projection box has no inverse.
         plGpuDecal tGpu = {0};
-        tGpu.tWorldToDecal = pl_mat4_invert(ptWorld);
+        plMat4 tLinear = *ptWorld;
+        tLinear.col[3].xyz = (plVec3){0};
+        tGpu.tDecalFrame = pl_mat4_invert(&tLinear);
+        tGpu.tDecalFrame.col[3].xyz = ptWorld->col[3].xyz;
+
         // Inverse transpose handles nonuniform scale and parent-induced shear.
-        plVec3 tNormal = pl_norm_vec3((plVec3){tGpu.tWorldToDecal.col[0].z, tGpu.tWorldToDecal.col[1].z, tGpu.tWorldToDecal.col[2].z});
+        plVec3 tNormal = pl_norm_vec3((plVec3){tGpu.tDecalFrame.col[0].z, tGpu.tDecalFrame.col[1].z, tGpu.tDecalFrame.col[2].z});
         tGpu.tNormalOpacity = (plVec4){tNormal.x, tNormal.y, tNormal.z, pl_clampf(0.0f, ptDecal->fOpacity, 1.0f)};
         tGpu.iMaterialIndex = (int)pl_hm_lookup(&ptScene->tMaterialHashmap, ptDecal->tMaterial.uData);
         tGpu.iSortOrder = ptDecal->iSortOrder;
@@ -678,7 +682,8 @@ pl_renderer_create_scene(const plSceneDesc* ptInit)
     gptFreeList->create(tInit.szIndexBufferSize, 128, &ptScene->tIndexBufferFreeList);
     gptFreeList->create(tInit.szVertexBufferSize, 120, &ptScene->tVertexBufferFreeList);
     gptFreeList->create(tInit.szDataBufferSize, 128, &ptScene->tStorageBufferFreeList);
-    gptFreeList->create(4096, sizeof(plMat4), &ptScene->tShadowCameraFreeList);
+    // Allocate whole shadow camera records so offsets are shader array indices.
+    gptFreeList->create(64, 1, &ptScene->tShadowCameraFreeList);
 
     // create global bindgroup
     ptScene->uTextureIndexCount = 0;
@@ -2475,18 +2480,12 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
     ptView->tViewData.iClusterEnabled = ptCamera->fNearZ > 0.0f && ptCamera->fFarZ > ptCamera->fNearZ;
     ptView->tViewData.iClusterPointCount = (int)pl_sb_size(ptScene->sbtPointLightData);
     ptView->tViewData.iClusterSpotCount = (int)pl_sb_size(ptScene->sbtSpotLightData);
-    ptView->tViewData.tCameraPos.xyz = ptCamera->tPositionF;
     ptView->tViewData.fCameraRange = ptCamera->fFarZ - ptCamera->fNearZ;
     ptView->tViewData.fCameraNearZ = ptCamera->fNearZ;
     ptView->tViewData.fAspectRatio = ptCamera->fAspectRatio;
     ptView->tViewData.iCameraProjectType = ptCamera->eProjectionType;
     ptView->tViewData.tViewportSize = (plVec4){.xy = ptView->tTargetSize, .ignored0_ = 1.0f, .ignored1_ = 1.0f};
-    ptView->tViewData.tCameraProjection[0]     = ptCamera->tProjMat;
-    ptView->tViewData.tInvViewMatNoTranslation[0] = ptCamera->tInvViewMatNoTranslation;
-    ptView->tViewData.tCameraProjectionInv[0]  = pl_mat4_invert(&ptCamera->tProjMat);
-    ptView->tViewData.tCameraViewInv[0]        = ptCamera->tInvViewMat;
-    ptView->tViewData.tCameraView[0]           = ptCamera->tViewMat;
-    ptView->tViewData.tCameraViewProjection[0] = pl_mul_mat4(&ptCamera->tProjMat, &ptCamera->tViewMat);
+    pl__renderer_set_view_camera(&ptView->tViewData, 0, ptCamera);
     
     plBuffer* ptViewBuffer = gptGfx->get_buffer(ptDevice, ptView->atViewBuffers[uFrameIdx]);
     // Select the current view and frame before the view upload. The sky and
@@ -2496,8 +2495,7 @@ pl_renderer_prepare_view(plView* ptView, const plCamera* ptCamera)
         ptView->tViewData.iSkyViewLutIndex = (int)pl__renderer_get_bindless_texture_index(ptScene, ptView->tAtmosphere.atSkyViewLut[uFrameIdx]);
     ptView->tViewData.tCloudTransportCache = (plVec4){-1, -1, 0, 0};
     const plRenderEnvironment* ptCloudEnvironment = &ptScene->tPrepared.tEnvironment;
-    if((ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_TRANSMISSION_REQUIRED) && ptScene->tSceneData.tCloudLayer.x > 0.0f && ptScene->tSceneData.tCloudLayer.w > 0.0f &&
-       ptCloudEnvironment->uCloudResolutionDivisor >= 2 && ptView->tTargetSize.x > 0 && ptView->tTargetSize.y > 0)
+    if((ptScene->tInternalFlags & PL_SCENE_INTERNAL_FLAG_TRANSMISSION_REQUIRED) && ptScene->tSceneData.tCloudLayer.x > 0.0f && ptScene->tSceneData.tCloudLayer.w > 0.0f && ptCloudEnvironment->uCloudResolutionDivisor >= 2 && ptView->tTargetSize.x > 0 && ptView->tTargetSize.y > 0)
     {
         pl__cloud_ensure_low_resolution(ptView);
         const bool bTemporal = ptCloudEnvironment->fCloudTemporalBlend > 0.0f && fabsf(ptCamera->tProjMat.d[15]) < 0.5f;
@@ -3123,8 +3121,7 @@ pl_renderer_render_view(plView* ptView, const plRenderViewDesc* ptViewDesc)
     const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
     if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_SKYBOX && ptScene->tSkyboxTexture.uIndex != 0)
     {
-        plMat4 tTransformMat = pl_mat4_translate_vec3(ptCamera->tPositionF);
-        pl__render_view_skybox_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tTransformMat, &tArea, 0);
+        pl__render_view_skybox_pass(ptScene, ptSceneCmdBuffer, ptView->atViewBG[uFrameIdx], &tArea, 0);
     }
     else if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_REALISTIC)
     {

@@ -4,6 +4,7 @@
 #extension GL_ARB_shader_viewport_layer_array : enable
 
 #include "pl_bg_scene.inc"
+#include "pl_math.glsl"
 
 //-----------------------------------------------------------------------------
 // [SECTION] bind group 1
@@ -11,7 +12,7 @@
 
 layout(set = 1, binding = 0) readonly buffer _plCameraInfo
 {
-    mat4 atCameraProjs[];
+    plGpuShadowCamera atCameras[];
 } tCameraInfo;
 
 layout(set = 1, binding = 1) readonly buffer _plInstanceInfo
@@ -44,16 +45,7 @@ layout(location = 2) in vec2 inUV;
 void main()
 {
 
-    vec4 inPosition  = vec4(inPos, 1.0);
-
-    // uint uTransformIndex = plInstanceInfo.atData[gl_InstanceIndex].uTransformIndex;
-    // int uViewportIndex = plInstanceInfo.atData[gl_InstanceIndex].iViewportIndex;
-
-
-    gl_Position = tCameraInfo.atCameraProjs[tObjectInfo.tData.iIndex] * inPosition;
+    plGpuShadowCamera camera = tCameraInfo.atCameras[tObjectInfo.tData.iIndex];
+    gl_Position = camera.tViewProjection * vec4(pl_relative_position(inPos, camera.tOrigin.tHigh.xyz, camera.tOrigin.tLow.xyz), 1.0);
     gl_ViewportIndex = 0;
-    // if(gl_Position.z > 1.0)
-    // {
-    //     gl_Position.z = 0.0;
-    // }
 }

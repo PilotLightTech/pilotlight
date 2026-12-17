@@ -38,7 +38,7 @@ const int iMaterialFlags = 0;
 #include "pl_lighting.glsl"
 #include "pl_material_info.glsl"
 #include "pl_fog.glsl"
-#include "pl_cloud_shadows.glsl"
+#include "pl_cloud_transport.glsl"
 #include "pl_contact_shadows.glsl"
 
 void main() 
@@ -60,8 +60,8 @@ void main()
     vec4 tViewPosition = homoLocation; // homo location
     tViewPosition.xyz = tViewPosition.xyz / tViewPosition.w;
     tViewPosition.w = 1.0;
-    vec4 tWorldPosition = tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * tViewPosition;
-    pl_shadow_surface(tWorldPosition.xyz);
+    vec4 tRelativePosition = tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * tViewPosition;
+    pl_shadow_surface(tRelativePosition.xyz);
     if(subpassLoad(tAOMetalRoughnessTexture).a == 0.0)
         discard;
 
@@ -84,7 +84,7 @@ void main()
     materialInfo.alphaRoughness = materialInfo.perceptualRoughness * materialInfo.perceptualRoughness;
     
     // LIGHTING
-    vec3 v = normalize(tViewInfo.tData.tCameraPos.xyz - tWorldPosition.xyz);
+    vec3 v = normalize(-tRelativePosition.xyz);
 
     float fBaseColorAlpha = 0.0;
     {
@@ -127,7 +127,7 @@ void main()
             
             float viewDepth = (tViewPosition.z - tViewInfo.tData.fCameraNearZ) / tViewInfo.tData.fCameraRange;
 
-            vec4 tWorldPos2 = vec4(tWorldPosition.xyz, 1.0);
+            vec4 tShadowPosition = vec4(tRelativePosition.xyz, 1.0);
 
             if(!bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
             {
@@ -148,7 +148,7 @@ void main()
 
             // if(cascadeIndex < 4)
             {
-                vec4 shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex]) * tWorldPos2;
+                vec4 shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex]) * tShadowPosition;
                 plShadowReceiver shadowReceiver = pl_shadow_receiver((abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex]), shadowCoord, 1.0, tGpuScene.tData.fFactor);
                 // cascadeIndex = j;
             
@@ -183,7 +183,7 @@ void main()
                     if(cascade_fade > 0)
                     {
 
-                        shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex + 1]) * tWorldPos2;
+                        shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex + 1]) * tShadowPosition;
                         shadowReceiver = pl_shadow_receiver((abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex + 1]), shadowCoord, 1.0, tGpuScene.tData.fFactor);
                         float shadowfallback = filterPCF(
                             shadowCoord,
@@ -219,7 +219,7 @@ void main()
             vec3 intensity = tGpuScene.tData.fIntensity * tGpuScene.tData.tColor;
             if(bShadows && tGpuScene.tData.iCastShadow > 0)
             {
-                intensity *= cloudSunTransmission(tWorldPosition.xyz);
+                intensity *= cloudSunTransmission(tRelativePosition.xyz);
             }
             // vec3 intensity = vec3(0);
 

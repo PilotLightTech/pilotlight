@@ -59,8 +59,8 @@ void main()
     vec4 tViewPosition = homoLocation; // homo location
     tViewPosition.xyz = tViewPosition.xyz / tViewPosition.w;
     tViewPosition.w = 1.0;
-    vec4 tWorldPosition = tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * tViewPosition;
-    pl_shadow_surface(tWorldPosition.xyz);
+    vec4 tRelativePosition = tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * tViewPosition;
+    pl_shadow_surface(tRelativePosition.xyz);
     if(subpassLoad(tAOMetalRoughnessTexture).a == 0.0)
         discard;
 
@@ -83,7 +83,7 @@ void main()
     materialInfo.alphaRoughness = materialInfo.perceptualRoughness * materialInfo.perceptualRoughness;
     
     // LIGHTING
-    vec3 v = normalize(tViewInfo.tData.tCameraPos.xyz - tWorldPosition.xyz);
+    vec3 v = normalize(-tRelativePosition.xyz);
 
     float fBaseColorAlpha = 0.0;
     {
@@ -127,9 +127,9 @@ void main()
             
             float viewDepth = (tViewPosition.z - tViewInfo.tData.fCameraNearZ) / tViewInfo.tData.fCameraRange;
 
-            vec4 tWorldPos2 = vec4(tWorldPosition.xyz, 1.0);
+            vec4 tShadowPosition = vec4(tRelativePosition.xyz, 1.0);
 
-            vec4 shadowCoord = (abiasMat * tDirectionShadowData.atData[iShadowIndex].viewProjMat) * tWorldPos2;
+            vec4 shadowCoord = (abiasMat * tDirectionShadowData.atData[iShadowIndex].viewProjMat) * tShadowPosition;
             plShadowReceiver shadowReceiver = pl_shadow_receiver((abiasMat * tDirectionShadowData.atData[iShadowIndex].viewProjMat), shadowCoord, 1.0, tDirectionShadowData.atData[iShadowIndex].fFactor);
         
             if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_PCF_SHADOWS))

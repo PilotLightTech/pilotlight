@@ -22,6 +22,7 @@ Index of this file:
 //-----------------------------------------------------------------------------
 
 #include "pl_bg_scene.inc"
+#include "pl_math.glsl"
 
 //-----------------------------------------------------------------------------
 // [SECTION] bind group 1
@@ -51,14 +52,14 @@ layout(location = 0) in vec3 inPos;
 
 // output
 layout(location = 0) out plShaderOut {
-    vec3 tWorldPosition;
+    vec3 tRelativePosition;
     vec4 tViewPosition;
     vec2 tUV[2];
     vec4 tColor;
     vec3 tWorldNormal;
     mat3 tTBN;
     flat uint uProbeSelection;
-    vec2 tWaterPosition; // undisplaced world XZ for wave normals
+    vec2 tWaterPosition; // undisplaced camera-relative XZ for wave normals
 } tShaderIn;
 
 //-----------------------------------------------------------------------------
@@ -73,7 +74,7 @@ void main()
 
     vec4 inPosition  = vec4(inPos, 1.0);
 
-    const mat4 tTransform = tTransformBuffer.atTransform[gl_InstanceIndex].tTransform;
+    mat4 tTransform = pl_relative_model(tTransformBuffer.atTransform[gl_InstanceIndex].tTransform, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz);
     
     // offset = offset into current mesh + offset into global buffer
     const uint iVertexDataOffset = iDataStride * (gl_VertexIndex - tObjectInfo.tData.iVertexOffset) + tObjectInfo.tData.iDataOffset;
@@ -94,7 +95,7 @@ void main()
 
     vec4 pos = tTransform * inPosition;
     tShaderIn.tWaterPosition = vec2(0.0);
-    tShaderIn.tWorldPosition = pos.xyz / pos.w;
+    tShaderIn.tRelativePosition = pos.xyz / pos.w;
     gl_Position = tViewInfo.tData.tCameraViewProjection[tObjectInfo.tData.uGlobalIndex] * pos;
     tShaderIn.tUV[0] = inTexCoord0;
     tShaderIn.tUV[1] = inTexCoord1;

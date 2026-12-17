@@ -8,7 +8,12 @@
 #define PL_VIEW_SET_LOCATION 1
 #endif
 
-layout(set = PL_VIEW_SET_LOCATION, binding = 0) readonly uniform _plViewInfo
+// G-buffer passes bind the compact gbuffer_fill_1 storage layout.
+#ifdef PL_GBUFFER_VIEW
+layout(set = PL_VIEW_SET_LOCATION, binding = 0) readonly buffer _plViewInfo
+#else
+layout(set = PL_VIEW_SET_LOCATION, binding = 0) uniform _plViewInfo
+#endif
 {
     plGpuViewData tData;
 } tViewInfo;

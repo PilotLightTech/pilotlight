@@ -4,6 +4,7 @@
 
 #include "pl_bg_scene.inc"
 #include "pl_bg_view.inc"
+#include "pl_math.glsl"
 #include "pl_water.glsl"
 
 //-----------------------------------------------------------------------------
@@ -25,7 +26,7 @@ layout(location = 0) in vec3 inPos;
 
 // output
 layout(location = 0) out plShaderOut {
-    vec3 tWorldPosition;
+    vec3 tRelativePosition;
     vec3 tViewPosition;
     vec2 tUV[2];
     vec4 tColor;
@@ -34,7 +35,7 @@ layout(location = 0) out plShaderOut {
     mat4 tModel; 
     flat uvec4 tSelectedProbes;
     flat uint uProbeSelection;
-    vec2 tWaterPosition; // undisplaced world XZ for wave normals
+    vec2 tWaterPosition; // undisplaced camera-relative XZ for wave normals
 } tShaderIn;
 
 //-----------------------------------------------------------------------------
@@ -50,18 +51,20 @@ void main()
     const int iDataStride = 4;
 
     vec4 inPosition  = vec4(inPos, 1.0);
-    const mat4 tTransform = tTransformBuffer.atTransform[gl_InstanceIndex].tTransform;
+    mat4 tTransform = pl_relative_model(tTransformBuffer.atTransform[gl_InstanceIndex].tTransform, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz);
     plGpuMaterial material = tMaterialInfo.atMaterials[tObjectInfo.tData.iMaterialIndex];
 
     // Clipmap buffers contain positions only, with no scene vertex attributes.
     if(tObjectInfo.tData.fWaterClipmapStep > 0.0)
     {
-        vec3 position = pl_water_clipmap_position(inPos, tObjectInfo.tData.fWaterClipmapStep, tTransform[3].y, tViewInfo.tData.tCameraPos.xz, tGpuScene.tData.g_time, material.tWater, tShaderIn.tWaterPosition);
-        tShaderIn.tWorldPosition = position;
+        vec3 position = pl_water_clipmap_position(inPos, tObjectInfo.tData.fWaterClipmapStep, tTransform[3].y,
+            tGpuScene.tData.g_time, material.tWater, tShaderIn.tWaterPosition);
+        tShaderIn.tRelativePosition = position;
         tShaderIn.tWorldNormal = vec3(0, 1, 0);
         tShaderIn.tTBN = mat3(vec3(1, 0, 0), vec3(0, 0, 1), tShaderIn.tWorldNormal);
-        tShaderIn.tUV[0] = tShaderIn.tWaterPosition;
-        tShaderIn.tUV[1] = tShaderIn.tWaterPosition;
+        // Material UVs still follow the world grid when the camera moves.
+        tShaderIn.tUV[0] = tViewInfo.tData.tOrigin.tHigh.xz + (tViewInfo.tData.tOrigin.tLow.xz + tShaderIn.tWaterPosition);
+        tShaderIn.tUV[1] = tShaderIn.tUV[0];
         tShaderIn.tColor = vec4(1);
         tShaderIn.tModel = mat4(1);
         tShaderIn.tViewPosition = (tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * vec4(position, 1)).xyz;
@@ -91,11 +94,11 @@ void main()
     tShaderIn.tWaterPosition = pos.xz / pos.w;
     if(bool(material.iMaterialFlags & PL_MATERIAL_SHADER_FLAG_WATER))
         pos.xyz += pl_water_displacement(tShaderIn.tWaterPosition, tGpuScene.tData.g_time, material.tWater) * pos.w;
-    tShaderIn.tWorldPosition = pos.xyz / pos.w;
+    tShaderIn.tRelativePosition = pos.xyz / pos.w;
     gl_Position = tViewInfo.tData.tCameraViewProjection[tObjectInfo.tData.uGlobalIndex] * pos;
     tShaderIn.tUV[0] = inTexCoord0;
     tShaderIn.tUV[1] = inTexCoord1;
     tShaderIn.tColor = inColor;
     tShaderIn.tModel = tTransform;
-    tShaderIn.tViewPosition = (pos * tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex]).xyz;
+    tShaderIn.tViewPosition = (tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * pos).xyz;
 }

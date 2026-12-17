@@ -11,7 +11,7 @@ layout(set = 3, binding = 0) uniform PL_DYNAMIC_DATA
 } tObjectInfo;
 
 layout(location = 0) in plShaderOut {
-    vec3 tWorldPosition;
+    vec3 tRelativePosition;
     vec3 tViewPosition;
     vec2 tUV[2];
     vec4 tColor;
@@ -20,7 +20,7 @@ layout(location = 0) in plShaderOut {
     mat4 tModel;
     flat uvec4 tSelectedProbes;
     flat uint uProbeSelection;
-    vec2 tWaterPosition; // undisplaced world XZ for wave normals
+    vec2 tWaterPosition; // undisplaced camera-relative XZ for wave normals
 } tShaderIn;
 
 layout(location = 1) out vec4 outAlbedo;
@@ -37,7 +37,7 @@ void main()
        bool(material.iMaterialFlags & (PL_MATERIAL_SHADER_FLAG_TRANSMISSION | PL_MATERIAL_SHADER_FLAG_VOLUME | PL_MATERIAL_SHADER_FLAG_DIFFUSE_TRANSMISSION)))
         discard;
     vec4 base = getBaseColor(material.tBaseColorFactor, material.aiTextureUVSet[PL_TEXTURE_BASE_COLOR], tObjectInfo.tData.iMaterialIndex);
-    base.rgb = pl_apply_decals(base.rgb, tShaderIn.tWorldPosition, tShaderIn.tWorldNormal);
+    base.rgb = pl_apply_decals(base.rgb, tShaderIn.tRelativePosition, tShaderIn.tWorldNormal);
     if((iFoliage != 0 || material.eAlphaMode == PL_SHADER_ALPHA_MODE_MASK) && base.a < material.fAlphaCutoff)
         discard;
     NormalInfo normal = pl_get_normal_info(tObjectInfo.tData.iMaterialIndex);

@@ -23,7 +23,7 @@ Index of this file:
 #include "pl_sky.inc"
 #include "pl_bg_scene.inc"
 #include "pl_bg_view.inc"
-#include "pl_cloud_shadows.glsl"
+#include "pl_cloud_transport.glsl"
 
 //-----------------------------------------------------------------------------
 // [SECTION] defines
@@ -97,7 +97,7 @@ pl_get_aerial_view_direction(ivec2 froxelXY, ivec2 volumeXYSize)
         ndc.y * (tViewInfo.tData.tCameraProjectionInv[tObjectInfo.uCameraIndex])[1][1],
         1.0));
 
-    return normalize(mat3(tViewInfo.tData.tInvViewMatNoTranslation[tObjectInfo.uCameraIndex]) * viewDirection);
+    return normalize(mat3(tViewInfo.tData.tCameraViewInv[tObjectInfo.uCameraIndex]) * viewDirection);
 }
 
 float
@@ -132,7 +132,7 @@ void main()
         return;
     }
 
-    float cameraAltitude = max(tViewInfo.tData.tCameraPos.y * tGpuScene.tData.fAtmosphereConversion, 0.0);
+    float cameraAltitude = max(tViewInfo.tData.tOrigin.tHigh.y * tGpuScene.tData.fAtmosphereConversion, 0.0);
 
     float cameraSurfaceOffset = max(tGpuScene.tData.planetRadius * 1e-7, 1e-6);
 
@@ -221,7 +221,7 @@ void main()
 
             vec3 phaseTimesScattering = coefficients.tScatterRayleigh * rayleighPhase + coefficients.tScatterMie * miePhase;
 
-            vec3 worldSamplePosition = tViewInfo.tData.tCameraPos.xyz + viewDirection * sampleDistance / tGpuScene.tData.fAtmosphereConversion;
+            vec3 relativeSamplePosition = viewDirection * sampleDistance / tGpuScene.tData.fAtmosphereConversion;
 
             float shadow = 1.0;
             if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_SHADOWS) && tGpuScene.tData.iCastShadow > 0 && tGpuScene.tData.iCascadeCount > 0)
@@ -235,9 +235,8 @@ void main()
                 abiasMat[3][0] *= tGpuScene.tData.fFactor;
                 abiasMat[3][1] *= tGpuScene.tData.fFactor;
 
-                // float viewDepth = (length(worldSamplePosition - tViewInfo.tData.tCameraPos.xyz) - tViewInfo.tData.fCameraNearZ) / tViewInfo.tData.fCameraRange;
                 // float viewDepth = (sampleDistance / tGpuScene.tData.fAtmosphereConversion - tViewInfo.tData.fCameraNearZ) / tViewInfo.tData.fCameraRange;
-                vec4 viewPosition = tViewInfo.tData.tCameraView[tObjectInfo.uCameraIndex] * vec4(worldSamplePosition, 1.0);
+                vec4 viewPosition = tViewInfo.tData.tCameraView[tObjectInfo.uCameraIndex] * vec4(relativeSamplePosition, 1.0);
 
                 // Pilot Light uses +Z as camera forward.
                 float viewDepthWorld = (viewPosition.z - tViewInfo.tData.fCameraNearZ) / tViewInfo.tData.fCameraRange;
@@ -249,12 +248,12 @@ void main()
                         break;
                     }
                 }
-                vec4 tWorldPos2 = vec4(worldSamplePosition, 1.0);
-                vec4 shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex]) * tWorldPos2;
+                vec4 tShadowPosition = vec4(relativeSamplePosition, 1.0);
+                vec4 shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex]) * tShadowPosition;
                 shadow = textureProj(shadowCoord, vec2(tGpuScene.tData.fXOffset, tGpuScene.tData.fYOffset) + vec2(cascadeIndex * tGpuScene.tData.fFactor, 0), tGpuScene.tData.iShadowMapTexIdx);
 
 
-                // vec4 shadowCoord = biasMat * tViewInfo.tData.tShadowViewProj * vec4(worldSamplePosition, 1.0);
+                // vec4 shadowCoord = biasMat * tViewInfo.tData.tShadowViewProj * vec4(relativeSamplePosition, 1.0);
 
                 // float shadow = textureProj(shadowCoord);
 
@@ -264,7 +263,7 @@ void main()
             // multiple scattering still fills the shadowed shafts.
             float cloudVisibility = 1.0;
             if(planetVisibility > 0.0 && bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_SHADOWS))
-                cloudVisibility = moonShadows ? cloudLightTransmissionTrace(worldSamplePosition, sunDirection) : cloudSunTransmission(worldSamplePosition);
+                cloudVisibility = moonShadows ? cloudLightTransmissionTrace(relativeSamplePosition, sunDirection) : cloudSunTransmission(relativeSamplePosition);
             vec3 directSource = (moonShadows ? 1.0 : shadow) * cloudVisibility * planetVisibility * transmittanceToSun * phaseTimesScattering;
 
             vec3 totalScattering = coefficients.tScatterRayleigh + coefficients.tScatterMie;
@@ -283,7 +282,7 @@ void main()
             {
                 float moonVisibility = moonShadows ? shadow : 1.0;
                 if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_SHADOWS))
-                    moonVisibility *= moonShadows ? cloudSunTransmission(worldSamplePosition) : cloudLightTransmissionTrace(worldSamplePosition, tGpuScene.tData.tMoonDirection.xyz);
+                    moonVisibility *= moonShadows ? cloudSunTransmission(relativeSamplePosition) : cloudLightTransmissionTrace(relativeSamplePosition, tGpuScene.tData.tMoonDirection.xyz);
                 source += pl_atmosphere_light_source(position, tGpuScene.tData.tMoonDirection.xyz, tGpuScene.tData.tMoonlight.rgb, moonPhase, moonVisibility, coefficients, tGpuScene.tData, transmissionLut, multiscatterLut, tSamplerLinearClamp);
             }
 

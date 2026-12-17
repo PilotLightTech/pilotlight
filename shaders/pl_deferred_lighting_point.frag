@@ -58,8 +58,8 @@ void main()
     vec4 tViewPosition = homoLocation; // homo location
     tViewPosition.xyz = tViewPosition.xyz / tViewPosition.w;
     tViewPosition.w = 1.0;
-    vec4 tWorldPosition = tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * tViewPosition;
-    pl_shadow_surface(tWorldPosition.xyz);
+    vec4 tRelativePosition = tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * tViewPosition;
+    pl_shadow_surface(tRelativePosition.xyz);
 
 
     
@@ -82,7 +82,7 @@ void main()
     materialInfo.alphaRoughness = materialInfo.perceptualRoughness * materialInfo.perceptualRoughness;
     
     // LIGHTING
-    vec3 v = normalize(tViewInfo.tData.tCameraPos.xyz - tWorldPosition.xyz);
+    vec3 v = normalize(-tRelativePosition.xyz);
 
     float fBaseColorAlpha = 0.0;
     {
@@ -105,7 +105,7 @@ void main()
     // punctual stuff
     // uint cascadeIndex = 4;
     const bool bShadows = bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_SHADOWS) && bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_SHADOWS);
-    color += pl_deferred_point(tObjectInfo.tData.iLightIndex, tWorldPosition.xyz, n, v, materialInfo, bShadows);
+    color += pl_deferred_point(tObjectInfo.tData.iLightIndex, tRelativePosition.xyz, n, v, materialInfo, bShadows);
 
     // Layer blending
 

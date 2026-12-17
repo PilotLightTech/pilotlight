@@ -192,6 +192,38 @@ pl__to_double_vec(plVec3 tVec)
     return (plVec3d){(double)tVec.x, (double)tVec.y, (double)tVec.z};
 }
 
+static inline plVec3
+pl__renderer_float3(plVec3d tValue)
+{
+    return (plVec3){(float)tValue.x, (float)tValue.y, (float)tValue.z};
+}
+
+static inline plGpuOrigin
+pl__renderer_origin(plVec3d tPosition)
+{
+    plGpuOrigin tOrigin = {0};
+    tOrigin.tHigh.xyz = pl__renderer_float3(tPosition);
+    tOrigin.tLow.xyz = pl__renderer_float3(pl_sub_vec3_d(tPosition, pl__to_double_vec(tOrigin.tHigh.xyz)));
+    return tOrigin;
+}
+
+static inline plVec3
+pl__renderer_relative(plVec3 tPosition, plGpuOrigin tOrigin)
+{
+    return pl_sub_vec3(pl_sub_vec3(tPosition, tOrigin.tHigh.xyz), tOrigin.tLow.xyz);
+}
+
+static void
+pl__renderer_set_view_camera(plGpuViewData* ptView, uint32_t uFace, const plCamera* ptCamera)
+{
+    ptView->tOrigin = pl__renderer_origin(ptCamera->tPosition);
+    ptView->tCameraProjection[uFace] = ptCamera->tProjMat;
+    ptView->tCameraProjectionInv[uFace] = pl_mat4_invert(&ptCamera->tProjMat);
+    ptView->tCameraView[uFace] = ptCamera->tViewMatNoTranslation;
+    ptView->tCameraViewInv[uFace] = ptCamera->tInvViewMatNoTranslation;
+    ptView->tCameraViewProjection[uFace] = pl_mul_mat4(&ptCamera->tProjMat, &ptCamera->tViewMatNoTranslation);
+}
+
 static plPlane
 pl__make_plane_from_point_normal(plVec3 tPoint, plVec3 tNormal)
 {
@@ -581,6 +613,7 @@ pl__renderer_allocate_node(plScene* ptScene, plFreeList* ptList, uint64_t uSize)
     else if(ptList == &ptScene->tShadowCameraFreeList)
     {
         ptHandles = ptScene->atShadowCameraBuffers;
+        uElementSize = sizeof(plGpuShadowCamera);
         uCount = gptGfx->get_frames_in_flight();
     }
     if(!ptHandles || uCapacity > SIZE_MAX / uElementSize)
@@ -651,7 +684,7 @@ pl__renderer_reserve_lighting_buffers(plScene* ptScene)
         for(uint32_t j = 0; j < pl_sb_size(ptScene->sbptViews); j++)
         {
             plView* ptView = ptScene->sbptViews[j];
-            bOkay &= pl__renderer_reserve_buffer(ptScene, &ptView->tShadows.atDirectionalCameraBuffers[i], uDirections * sizeof(plMat4), &bChanged);
+            bOkay &= pl__renderer_reserve_buffer(ptScene, &ptView->tShadows.atDirectionalCameraBuffers[i], uDirections * sizeof(plGpuShadowCamera), &bChanged);
             bOkay &= pl__renderer_reserve_buffer(ptScene, &ptView->tShadows.atDirectionalDataBuffers[i], uDirections * sizeof(plGpuDirectionLightShadow), &bChanged);
         }
     }
@@ -661,7 +694,7 @@ pl__renderer_reserve_lighting_buffers(plScene* ptScene)
         plEnvironmentProbeData* ptProbe = i == 0 ? &ptScene->sbtProbeData[0] : &ptScene->sbtProbeCaptures[i - 1];
         if(!gptGfx->is_buffer_valid(gptData->ptDevice, ptProbe->tViewBuffer))
             continue;
-        bOkay &= pl__renderer_reserve_buffer(ptScene, &ptProbe->tDShadowCameraBuffers, uDirections * sizeof(plMat4), &bChanged);
+        bOkay &= pl__renderer_reserve_buffer(ptScene, &ptProbe->tDShadowCameraBuffers, uDirections * sizeof(plGpuShadowCamera), &bChanged);
         bOkay &= pl__renderer_reserve_buffer(ptScene, &ptProbe->tDLightShadowDataBuffer, uDirections * 6 * sizeof(plGpuDirectionLightShadow), &bChanged);
         if(i == 0)
         {
@@ -889,7 +922,7 @@ pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptS
             ptShadowData->fXOffset = (float)ptRect->iX / (float)ptScene->uShadowAtlasResolution;
             ptShadowData->fYOffset = (float)ptRect->iY / (float)ptScene->uShadowAtlasResolution;
 
-            plMat4 atCamViewProjs[6] = {0};
+            plGpuShadowCamera atFaceCameras[6] = {0};
 
             plCamera tShadowCamera = {0};
             gptCamera->init(&tShadowCamera);
@@ -915,12 +948,13 @@ pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptS
 
                 gptCamera->set_euler(&tShadowCamera, atPitchYaw[i].x, atPitchYaw[i].y, 0.0f);
                 gptCamera->update(&tShadowCamera);
-                atCamViewProjs[i] = pl_mul_mat4(&tShadowCamera.tProjMat, &tShadowCamera.tViewMat);
-                ptShadowData->viewProjMat[i] = atCamViewProjs[i];
+                atFaceCameras[i].tOrigin = pl__renderer_origin(tShadowCamera.tPosition);
+                atFaceCameras[i].tViewProjection = pl_mul_mat4(&tShadowCamera.tProjMat, &tShadowCamera.tViewMatNoTranslation);
+                ptShadowData->viewProjMat[i] = atFaceCameras[i].tViewProjection;
             }
 
-            char* pcBufferStart = gptGfx->get_buffer(ptDevice, ptScene->atShadowCameraBuffers[uFrameIdx])->tMemoryAllocation.pHostMapped;
-            memcpy(&pcBufferStart[ptScene->sbtPointLights[ptData->uLightIndex].ptShadowBufferOffset->uOffset], atCamViewProjs, sizeof(plMat4) * 6);
+            plGpuShadowCamera* ptCameras = (plGpuShadowCamera*)gptGfx->get_buffer(ptDevice, ptScene->atShadowCameraBuffers[uFrameIdx])->tMemoryAllocation.pHostMapped;
+            memcpy(&ptCameras[ptScene->sbtPointLights[ptData->uLightIndex].ptShadowBufferOffset->uOffset], atFaceCameras, sizeof(atFaceCameras));
         }
 
         else if(ptLight->tType == PL_LIGHT_TYPE_SPOT)
@@ -930,8 +964,6 @@ pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptS
             ptShadowData->fFactor = (float)ptLight->uShadowResolution / (float)ptScene->uShadowAtlasResolution;
             ptShadowData->fXOffset = (float)ptRect->iX / (float)ptScene->uShadowAtlasResolution;
             ptShadowData->fYOffset = (float)ptRect->iY / (float)ptScene->uShadowAtlasResolution;
-
-            plMat4 tCamViewProjs = {0};
 
             plCamera tShadowCamera = {0};
             gptCamera->init(&tShadowCamera);
@@ -944,13 +976,15 @@ pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptS
             tShadowCamera.fAspectRatio = 1.0f;
 
             plVec3 tDirection = pl_norm_vec3(ptLight->tDirection);
-            gptCamera->look_at(&tShadowCamera, pl__to_double_vec(ptLight->tPosition), pl__to_double_vec(pl_add_vec3(ptLight->tPosition, tDirection)), (plVec3){0.0f, 1.0f, 0.0f});
+            gptCamera->look_at(&tShadowCamera, pl__to_double_vec(ptLight->tPosition), pl_add_vec3_d(tShadowCamera.tPosition, pl__to_double_vec(tDirection)), (plVec3){0.0f, 1.0f, 0.0f});
             gptCamera->update(&tShadowCamera);
-            tCamViewProjs = pl_mul_mat4(&tShadowCamera.tProjMat, &tShadowCamera.tViewMat);
-            ptShadowData->viewProjMat = tCamViewProjs;
+            ptShadowData->viewProjMat = pl_mul_mat4(&tShadowCamera.tProjMat, &tShadowCamera.tViewMatNoTranslation);
             
-            char* pcBufferStart = gptGfx->get_buffer(ptDevice, ptScene->atShadowCameraBuffers[uFrameIdx])->tMemoryAllocation.pHostMapped;
-            memcpy(&pcBufferStart[ptScene->sbtSpotLights[ptData->uLightIndex].ptShadowBufferOffset->uOffset], &tCamViewProjs, sizeof(plMat4));
+            plGpuShadowCamera* ptCameras = (plGpuShadowCamera*)gptGfx->get_buffer(ptDevice, ptScene->atShadowCameraBuffers[uFrameIdx])->tMemoryAllocation.pHostMapped;
+            ptCameras[ptScene->sbtSpotLights[ptData->uLightIndex].ptShadowBufferOffset->uOffset] = (plGpuShadowCamera){
+                .tOrigin = pl__renderer_origin(tShadowCamera.tPosition),
+                .tViewProjection = ptShadowData->viewProjMat
+            };
         }    
     }
 
@@ -1079,7 +1113,7 @@ pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptS
         if(ptLight->tType == PL_LIGHT_TYPE_POINT)
         {
 
-            const uint32_t uCameraBufferIndex = (uint32_t)ptScene->sbtPointLights[ptData->uLightIndex].ptShadowBufferOffset->uOffset / sizeof(plMat4);
+            const uint32_t uCameraBufferIndex = (uint32_t)ptScene->sbtPointLights[ptData->uLightIndex].ptShadowBufferOffset->uOffset;
 
             // multi-viewport: one instanced draw covers all 6 cube faces (the
             // shadow instance buffer carries each instance's viewport index);
@@ -1372,7 +1406,7 @@ pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptS
         else if(ptLight->tType == PL_LIGHT_TYPE_SPOT)
         {
 
-            const uint32_t uCameraBufferIndex = (uint32_t)ptScene->sbtSpotLights[ptData->uLightIndex].ptShadowBufferOffset->uOffset / sizeof(plMat4);
+            const uint32_t uCameraBufferIndex = (uint32_t)ptScene->sbtSpotLights[ptData->uLightIndex].ptShadowBufferOffset->uOffset;
 
             gptGfx->reset_draw_stream(ptStream, uVisibleOpaqueDrawCount + uVisibleTransparentDrawCount);
             gptGfx->set_depth_bias(ptCommandBuffer, ptSettings->tShadows.fConstantDepthBias, 0.0f, ptSettings->tShadows.fSlopeDepthBias);
@@ -1487,17 +1521,24 @@ pl__renderer_generate_shadow_maps(plCommandBuffer* ptCommandBuffer, plScene* ptS
 // Fit the cube enclosing all six face frusta, including faces captured on later
 // scheduler turns, rather than fitting only the current face.
 static inline void
-pl__renderer_probe_shadow_cube(const plCamera* ptCamera, float fExtent, plVec3 atCorners[8])
+pl__renderer_probe_shadow_cube(float fExtent, plVec3 atCorners[8])
 {
-    const plVec3 tEye = ptCamera->tPositionF;
     for(uint32_t i = 0; i < 8; i++)
     {
         atCorners[i] = (plVec3){
-            tEye.x + ((i & 1) ? fExtent : -fExtent),
-            tEye.y + ((i & 2) ? fExtent : -fExtent),
-            tEye.z + ((i & 4) ? fExtent : -fExtent)
+            ((i & 1) ? fExtent : -fExtent),
+            ((i & 2) ? fExtent : -fExtent),
+            ((i & 4) ? fExtent : -fExtent)
         };
     }
+}
+
+// Fit cascades near zero but keep the texel lattice fixed in world space.
+static float
+pl__renderer_snap_shadow(float fCenter, float fStep, plVec3 tAxis, plVec3d tEye)
+{
+    const double dOffset = pl_dot_vec3_d(pl__to_double_vec(tAxis), tEye);
+    return (float)(round((dOffset + fCenter) / fStep) * fStep - dOffset);
 }
 
 static void
@@ -1533,7 +1574,6 @@ pl__renderer_generate_direction_view_map(plCommandBuffer* ptCommandBuffer, plSce
         ptShadowData->fXOffset         = (float)ptRect->iX / (float)ptScene->uSunShadowAtlasResolution;
         ptShadowData->fYOffset         = (float)ptRect->iY / (float)ptScene->uSunShadowAtlasResolution;
 
-        plMat4 tCamViewProj = {0};
         float fLastSplitDist = ptSceneCamera->fNearZ;
         const plVec3 tDirection = pl_norm_vec3(ptLight->tDirection);
 
@@ -1607,18 +1647,18 @@ pl__renderer_generate_direction_view_map(plCommandBuffer* ptCommandBuffer, plSce
             { -fSplitDist * fAspect / fProjScaleY, -fSplitDist / fProjScaleY, fSplitDist },
         };
 
-        // convert to world space
+        // Rotate into camera-relative world axes.
         plVec3 atWorldSpaceCorners[8] = {0};
-        const plMat4 tCameraInversion = pl_mat4_invert(&ptSceneCamera->tViewMat);
+        const plMat4 tCameraInversion = ptSceneCamera->tInvViewMatNoTranslation;
         for(uint32_t i = 0; i < 8; i++)
         {
             plVec4 tInvCorner = pl_mul_mat4_vec4(&tCameraInversion, (plVec4){ .xyz = atCameraCorners2[i], .w = 1.0f });
             atWorldSpaceCorners[i] = tInvCorner.xyz;
         }
         if(tInfo.bProbe)
-            pl__renderer_probe_shadow_cube(ptSceneCamera, fSplitDist, atWorldSpaceCorners);
+            pl__renderer_probe_shadow_cube(fSplitDist, atWorldSpaceCorners);
 
-        // find frustum slice center in world space
+        // Find the slice center relative to the receiving camera.
         plVec3 tFrustumCenter = {0};
         for(uint32_t i = 0; i < 8; i++)
             tFrustumCenter = pl_add_vec3(tFrustumCenter, atWorldSpaceCorners[i]);
@@ -1657,16 +1697,16 @@ pl__renderer_generate_direction_view_map(plCommandBuffer* ptCommandBuffer, plSce
 
         // texel snapping in stable light space
         const float fUnitPerTexel = fDim / (float)ptLight->uShadowResolution;
-        const float fCenterX = fUnitPerTexel * roundf(tFrustumCenterLS.x / fUnitPerTexel);
-        const float fCenterY = fUnitPerTexel * roundf(tFrustumCenterLS.y / fUnitPerTexel);
+        const float fCenterX = pl__renderer_snap_shadow(tFrustumCenterLS.x, fUnitPerTexel, tLightRight, ptSceneCamera->tPosition);
+        const float fCenterY = pl__renderer_snap_shadow(tFrustumCenterLS.y, fUnitPerTexel, tLightUp, ptSceneCamera->tPosition);
         const float fCenterZ = 0.5f * (fZMin + fZMax);
 
         // optional z padding for off-frustum casters
         const float fDepthPadding = 500.0f; // TODO: make option
-        const float fNearZ = fZMin - fDepthPadding;
-        const float fFarZ  = fZMax + fDepthPadding;
+        const float fNearZ = fZMin - fCenterZ - fDepthPadding;
+        const float fFarZ  = fZMax - fCenterZ + fDepthPadding;
 
-        // reconstruct snapped world-space center from stable light space
+        // Rotate the snapped offset back to world axes.
         plVec3 tSnappedCenterLS = {
             fCenterX,
             fCenterY,
@@ -1674,37 +1714,33 @@ pl__renderer_generate_direction_view_map(plCommandBuffer* ptCommandBuffer, plSce
         };
 
         plVec4 tSnappedCenterWS4 = pl_mul_mat4_vec4(&tStableLightViewInv, (plVec4){ .xyz = tSnappedCenterLS, .w = 1.0f });
-        plVec3 tSnappedCenterWS = tSnappedCenterWS4.xyz;
+        plVec3 tSnappedOffset = tSnappedCenterWS4.xyz;
 
         // final shadow camera
         plCamera tShadowCamera = {0};
         gptCamera->init(&tShadowCamera);
         tShadowCamera.eProjectionType = PL_CAMERA_PROJECTION_TYPE_ORTHOGRAPHIC;
         tShadowCamera.eDepthMode      = PL_CAMERA_DEPTH_MODE_REVERSE_Z;
-        tShadowCamera.tPosition = pl__to_double_vec(tSnappedCenterWS);
-        tShadowCamera.tPositionF = tSnappedCenterWS;
+        tShadowCamera.tPosition = pl_add_vec3_d(ptSceneCamera->tPosition, pl__to_double_vec(tSnappedOffset));
         tShadowCamera.fWidth  = fDim;
         tShadowCamera.fHeight = fDim;
         tShadowCamera.fNearZ  = fNearZ;
         tShadowCamera.fFarZ   = fFarZ;
 
+        gptCamera->look_at(&tShadowCamera, tShadowCamera.tPosition, pl_add_vec3_d(tShadowCamera.tPosition, pl__to_double_vec(tLightForward)), tLightUp);
         gptCamera->update(&tShadowCamera);
 
-        // stable view matrix built directly (no look_at); assigned after
-        // update() so it isn't overwritten, then the view-projection is rebuilt
-        tShadowCamera.tViewMat = tStableLightView;
-        tShadowCamera.tViewMat.col[3].x = -pl_dot_vec3(tLightRight,   tSnappedCenterWS);
-        tShadowCamera.tViewMat.col[3].y = -pl_dot_vec3(tLightUp,      tSnappedCenterWS);
-        tShadowCamera.tViewMat.col[3].z = -pl_dot_vec3(tLightForward, tSnappedCenterWS);
-
-        tCamViewProj = pl_mul_mat4(&tShadowCamera.tProjMat, &tShadowCamera.tViewMat);
-        tShadowCamera.tViewProjMat = tCamViewProj;
-        ptShadowData->viewProjMat = tCamViewProj;
+        // The terrain culler uses the absolute camera. Both GPU passes use
+        // the same relative light matrix and the receiving camera's origin.
+        tStableLightView.col[3].xyz = pl_mul_vec3_scalarf(tSnappedCenterLS, -1.0f);
+        ptShadowData->viewProjMat = pl_mul_mat4(&tShadowCamera.tProjMat, &tStableLightView);
         fLastSplitDist = fSplitDist;
 
-        // copy data to GPU buffer
-        char* pcBufferStart = gptGfx->get_buffer(ptDevice, tInfo.tDShadowCameraBuffer)->tMemoryAllocation.pHostMapped;
-        memcpy(&pcBufferStart[iShadowIndex * sizeof(plMat4)], &tCamViewProj, sizeof(plMat4));
+        plGpuShadowCamera* ptCameras = (plGpuShadowCamera*)gptGfx->get_buffer(ptDevice, tInfo.tDShadowCameraBuffer)->tMemoryAllocation.pHostMapped;
+        ptCameras[iShadowIndex] = (plGpuShadowCamera){
+            .tOrigin = pl__renderer_origin(ptSceneCamera->tPosition),
+            .tViewProjection = ptShadowData->viewProjMat
+        };
 
         if(ptScene->ptTerrain)
         {
@@ -1951,9 +1987,8 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
     plSphere tSunCasterCullSphere = {0};
 
 
-    plMat4 atCamViewProjs[4] = {0};
     float fLastSplitDist = ptSceneCamera->fNearZ;
-    const plMat4 tCameraInversion = pl_mat4_invert(&ptSceneCamera->tViewMat);
+    const plMat4 tCameraInversion = ptSceneCamera->tInvViewMatNoTranslation;
     const uint32_t uDrawableCount = pl_sb_size(ptScene->sbuActiveDrawables);
 
     plVec3 tCullMinLS = { FLT_MAX, FLT_MAX, FLT_MAX };
@@ -2108,6 +2143,8 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
             }
         }
 
+        tMinBound = pl__renderer_relative(tMinBound, ptViewData->tOrigin);
+        tMaxBound = pl__renderer_relative(tMaxBound, ptViewData->tOrigin);
         const plVec3 tBoxCenter = pl_mul_vec3_scalarf(pl_add_vec3(tMinBound, tMaxBound), 0.5f);
         const plVec3 tBoxExtent = pl_mul_vec3_scalarf(pl_sub_vec3(tMaxBound, tMinBound), 0.5f);
         const plVec4 tBoxCenterLS4 = pl_mul_mat4_vec4(&tStableLightView, (plVec4){ .xyz = tBoxCenter, .w = 1.0f });
@@ -2144,7 +2181,7 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
             { -fSplitDist * fAspect / fProjScaleY, -fSplitDist / fProjScaleY, fSplitDist },
         };
 
-        // convert to world space
+        // Rotate into camera-relative world axes.
         plVec3 atWorldSpaceCorners[8] = {0};
         for(uint32_t i = 0; i < 8; i++)
         {
@@ -2152,9 +2189,9 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
             atWorldSpaceCorners[i] = tInvCorner.xyz;
         }
         if(bProbe)
-            pl__renderer_probe_shadow_cube(ptSceneCamera, fSplitDist, atWorldSpaceCorners);
+            pl__renderer_probe_shadow_cube(fSplitDist, atWorldSpaceCorners);
 
-        // find frustum slice center in world space
+        // Find the slice center relative to the receiving camera.
         plVec3 tFrustumCenter = {0};
         for(uint32_t i = 0; i < 8; i++)
             tFrustumCenter = pl_add_vec3(tFrustumCenter, atWorldSpaceCorners[i]);
@@ -2193,8 +2230,8 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
 
         // texel snapping in stable light space
         const float fUnitPerTexel = fDim / (float)uShadowResolution;
-        const float fCenterX = fUnitPerTexel * roundf(tFrustumCenterLS.x / fUnitPerTexel);
-        const float fCenterY = fUnitPerTexel * roundf(tFrustumCenterLS.y / fUnitPerTexel);
+        const float fCenterX = pl__renderer_snap_shadow(tFrustumCenterLS.x, fUnitPerTexel, tLightRight, ptSceneCamera->tPosition);
+        const float fCenterY = pl__renderer_snap_shadow(tFrustumCenterLS.y, fUnitPerTexel, tLightUp, ptSceneCamera->tPosition);
         const float fCenterZ = 0.5f * (fZMin + fZMax);
 
         //-------------------------------------------------------------------------
@@ -2232,19 +2269,18 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
         tCullMaxLS.y = pl_max(tCullMaxLS.y, fMaxY);
         tCullMaxLS.z = pl_max(tCullMaxLS.z, fCenterZ + fFarZ);
 
-        // reconstruct snapped world-space center from stable light space
+        // Rotate the snapped offset back to world axes.
         plVec3 tSnappedCenterLS = { fCenterX, fCenterY, fCenterZ};
 
         plVec4 tSnappedCenterWS4 = pl_mul_mat4_vec4(&tStableLightViewInv, (plVec4){ .xyz = tSnappedCenterLS, .w = 1.0f });
-        plVec3 tSnappedCenterWS = tSnappedCenterWS4.xyz;
+        plVec3 tSnappedOffset = tSnappedCenterWS4.xyz;
 
         // final shadow camera
         plCamera tShadowCamera = {0};
         gptCamera->init(&tShadowCamera);
         tShadowCamera.eProjectionType = PL_CAMERA_PROJECTION_TYPE_ORTHOGRAPHIC;
         tShadowCamera.eDepthMode      = PL_CAMERA_DEPTH_MODE_REVERSE_Z;
-        tShadowCamera.tPosition = pl__to_double_vec(tSnappedCenterWS);
-        tShadowCamera.tPositionF = tSnappedCenterWS;
+        tShadowCamera.tPosition = pl_add_vec3_d(ptSceneCamera->tPosition, pl__to_double_vec(tSnappedOffset));
         tShadowCamera.fWidth  = fDim;
         tShadowCamera.fHeight = fDim;
         tShadowCamera.fNearZ  = fNearZ;
@@ -2255,7 +2291,7 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
         // so the view matrix and the forward/right/up vectors used by
         // pl__render_chunk_shadow() agree. Using a double target also
         // avoids loss of the direction at large world coordinates.
-        const plVec3d tEye = pl__to_double_vec(tSnappedCenterWS);
+        const plVec3d tEye = tShadowCamera.tPosition;
         const plVec3d tTarget = {
             tEye.x + 100.0 * (double)tLightForward.x,
             tEye.y + 100.0 * (double)tLightForward.y,
@@ -2264,12 +2300,16 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
         gptCamera->look_at(&tShadowCamera, tEye, tTarget, tLightUp);
         gptCamera->update(&tShadowCamera);
 
-        atCamViewProjs[uCascade] = tShadowCamera.tViewProjMat;
-        ptViewData->viewProjMat[uCascade] = atCamViewProjs[uCascade];
+        plMat4 tRelativeView = tStableLightView;
+        tRelativeView.col[3].xyz = pl_mul_vec3_scalarf(tSnappedCenterLS, -1.0f);
+        ptViewData->viewProjMat[uCascade] = pl_mul_mat4(&tShadowCamera.tProjMat, &tRelativeView);
         fLastSplitDist = fSplitDist;
 
-        char* pcBufferStart = gptGfx->get_buffer(ptDevice, tSunCameraBuffer)->tMemoryAllocation.pHostMapped;
-        memcpy(&pcBufferStart[uCascade * sizeof(plMat4)], &atCamViewProjs[uCascade], sizeof(plMat4));
+        plGpuShadowCamera* ptCameras = (plGpuShadowCamera*)gptGfx->get_buffer(ptDevice, tSunCameraBuffer)->tMemoryAllocation.pHostMapped;
+        ptCameras[uCascade] = (plGpuShadowCamera){
+            .tOrigin = ptViewData->tOrigin,
+            .tViewProjection = ptViewData->viewProjMat[uCascade]
+        };
 
         if(ptScene->ptTerrain)
         {
@@ -2320,7 +2360,7 @@ pl__renderer_generate_sun_shadow_map(plCommandBuffer* ptCommandBuffer, plScene* 
     const plVec3 tCullCenterLS = pl_mul_vec3_scalarf(pl_add_vec3(tCullMinLS, tCullMaxLS), 0.5f);
     const plVec3 tCullExtentLS = pl_mul_vec3_scalarf(pl_sub_vec3(tCullMaxLS, tCullMinLS), 0.5f);
     const plVec4 tCullCenterWS4 = pl_mul_mat4_vec4(&tStableLightViewInv, (plVec4){ .xyz = tCullCenterLS, .w = 1.0f });
-    tSunCasterCullSphere.tCenter = tCullCenterWS4.xyz;
+    tSunCasterCullSphere.tCenter = pl__renderer_float3(pl_add_vec3_d(ptSceneCamera->tPosition, pl__to_double_vec(tCullCenterWS4.xyz)));
     tSunCasterCullSphere.fRadius = pl_length_vec3(tCullExtentLS) + 1.0f;
 
     plBuffer* ptViewBuffer = gptGfx->get_buffer(ptDevice, tViewBuffer);
@@ -4185,7 +4225,7 @@ pl__render_view_deferred_lighting_debug_pass(plView* ptView, plCommandBuffer* pt
 }
 
 static void
-pl__render_view_skybox_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, plBindGroupHandle tViewBG, plMat4* ptTransform, plDrawArea* ptArea, uint32_t uFace)
+pl__render_view_skybox_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, plBindGroupHandle tViewBG, plDrawArea* ptArea, uint32_t uFace)
 {
     gptGfx->push_debug_group(ptCommandBuffer, "Skybox", (plVec4){0.33f, 0.02f, 0.80f, 1.0f});
 
@@ -4195,7 +4235,6 @@ pl__render_view_skybox_pass(plScene* ptScene, plCommandBuffer* ptCommandBuffer, 
 
     plDynamicBinding tSkyboxDynamicData = pl__allocate_dynamic_data(ptDevice, sizeof(plGpuDynSkybox));
     plGpuDynSkybox* ptSkyboxDynamicData = (plGpuDynSkybox*)tSkyboxDynamicData.pcData;
-    ptSkyboxDynamicData->tModel = *ptTransform;
     ptSkyboxDynamicData->uGlobalIndex = uFace;
 
     plShaderVariantDesc tSkyboxVariant = {
@@ -4552,7 +4591,7 @@ pl__render_view_probe_debug_pass(plView* ptView, plCommandBuffer* ptCommandBuffe
         if(!ptProbe->auProbeCount[0])
             continue;
         const uint32_t uCount = pl_sb_size(ptProbe->sbtSamples);
-        const plVec3 tOrigin = pl__renderer_probe_position(ptScene, ptProbe, 0);
+        const plVec3 tOrigin = pl__renderer_relative(pl__renderer_probe_position(ptScene, ptProbe, 0), pl__renderer_origin(ptCamera->tPosition));
         for(uint32_t j = 0; j < uCount;)
         {
             // Batch both ready samples and amber position markers.
@@ -4563,7 +4602,7 @@ pl__render_view_probe_debug_pass(plView* ptView, plCommandBuffer* ptCommandBuffe
             plDynamicBinding tBinding = pl__allocate_dynamic_data(gptData->ptDevice, sizeof(plGpuDynProbeDebug));
             plGpuDynProbeDebug* ptData = (plGpuDynProbeDebug*)tBinding.pcData;
             *ptData = (plGpuDynProbeDebug){
-                .tCameraViewProjection = ptCamera->tViewProjMat,
+                .tCameraViewProjection = pl_mul_mat4(&ptCamera->tProjMat, &ptCamera->tViewMatNoTranslation),
                 .tOriginRadius         = {tOrigin.x, tOrigin.y, tOrigin.z, ptScene->fProbeDisplayRadius},
                 .tSpacing              = {ptProbe->tSpacing.x, ptProbe->tSpacing.y, ptProbe->tSpacing.z, 0.0f},
                 .iGridX                = (int)ptProbe->auProbeCount[0],
@@ -4627,7 +4666,10 @@ pl__render_view_grid_pass(plView* ptView, plCommandBuffer* ptCommandBuffer, cons
     ptGridDynamicData->tViewDirection.xyz = ptCamera->tForwardVec;
     ptGridDynamicData->fCameraXPos = ptCamera->tPositionF.x;
     ptGridDynamicData->fCameraZPos = ptCamera->tPositionF.z;
-    ptGridDynamicData->tCameraViewProjection = ptCamera->tViewProjMat;
+    ptGridDynamicData->fCameraYPos = ptCamera->tPositionF.y;
+    ptGridDynamicData->fCameraXLow = ptView->tViewData.tOrigin.tLow.x;
+    ptGridDynamicData->fCameraZLow = ptView->tViewData.tOrigin.tLow.z;
+    ptGridDynamicData->tCameraViewProjection = ptView->tViewData.tCameraViewProjection[0];
     
     gptGfx->bind_graphics_bind_groups(ptCommandBuffer, tGridShader, 0, 0, NULL, 1, &tGridDynamicBinding);
 
@@ -4711,16 +4753,16 @@ pl__render_view_debug_pass(plView* ptView, const plCamera* ptCamera, const plCam
         .eStencilFormat = PL_FORMAT_D32_FLOAT_S8_UINT
     };
 
-    gptDraw->submit_3d_drawlist(ptView->pt3DDrawList, ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, PL_DRAW_FLAG_REVERSE_Z_DEPTH | PL_DRAW_FLAG_DEPTH_TEST, 1, &tRenderAttachmentInfo);
-    gptDraw->submit_3d_drawlist(ptView->pt3DSelectionDrawList, ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, PL_DRAW_FLAG_REVERSE_Z_DEPTH | PL_DRAW_FLAG_DEPTH_TEST, 1, &tRenderAttachmentInfo);
+    gptDraw->submit_3d_drawlist_relative(ptView->pt3DDrawList, ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptView->tViewData.tCameraViewProjection[0], ptCamera->tPosition, PL_DRAW_FLAG_REVERSE_Z_DEPTH | PL_DRAW_FLAG_DEPTH_TEST, 1, &tRenderAttachmentInfo);
+    gptDraw->submit_3d_drawlist_relative(ptView->pt3DSelectionDrawList, ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptView->tViewData.tCameraViewProjection[0], ptCamera->tPosition, PL_DRAW_FLAG_REVERSE_Z_DEPTH | PL_DRAW_FLAG_DEPTH_TEST, 1, &tRenderAttachmentInfo);
     for(uint32_t i = 0; i < pl_sb_size(ptView->sbptQueuedDrawlists); i++)
-        gptDraw->submit_3d_drawlist(ptView->sbptQueuedDrawlists[i], ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, PL_DRAW_FLAG_REVERSE_Z_DEPTH | PL_DRAW_FLAG_DEPTH_TEST, 1, &tRenderAttachmentInfo);
+        gptDraw->submit_3d_drawlist_relative(ptView->sbptQueuedDrawlists[i], ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptView->tViewData.tCameraViewProjection[0], ptCamera->tPosition, PL_DRAW_FLAG_REVERSE_Z_DEPTH | PL_DRAW_FLAG_DEPTH_TEST, 1, &tRenderAttachmentInfo);
 
     // Overlays draw last without testing or writing depth, so scene geometry and
     // regular debug lists cannot hide them. Their colors bypass post-processing.
-    gptDraw->submit_3d_drawlist(ptView->pt3DGizmoDrawList, ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, 0, 1, &tRenderAttachmentInfo);
+    gptDraw->submit_3d_drawlist_relative(ptView->pt3DGizmoDrawList, ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptView->tViewData.tCameraViewProjection[0], ptCamera->tPosition, 0, 1, &tRenderAttachmentInfo);
     for(uint32_t i = 0; i < pl_sb_size(ptView->sbptQueuedOverlayDrawlists); i++)
-        gptDraw->submit_3d_drawlist(ptView->sbptQueuedOverlayDrawlists[i], ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptCamera->tViewProjMat, 0, 1, &tRenderAttachmentInfo);
+        gptDraw->submit_3d_drawlist_relative(ptView->sbptQueuedOverlayDrawlists[i], ptPostCmdBuffer, tDimensions.x, tDimensions.y, &ptView->tViewData.tCameraViewProjection[0], ptCamera->tPosition, 0, 1, &tRenderAttachmentInfo);
     gptGfx->end_render_pass(ptPostCmdBuffer);
     gptGfx->end_command_recording(ptPostCmdBuffer);
 
@@ -4743,8 +4785,9 @@ pl__render_view_debug_pass(plView* ptView, const plCamera* ptCamera, const plCam
 // Reject only boxes wholly outside a side plane of the picked pixel's frustum.
 // Homogeneous planes avoid divisions at the eye plane and work with either projection.
 static bool
-pl__renderer_pick_bounds_visible(const plAABB* ptBounds, const plMat4* ptViewProjection, plVec4 tPixelNdc)
+pl__renderer_pick_bounds_visible(const plAABB* ptBounds, const plGpuViewData* ptView, plVec4 tPixelNdc)
 {
+    const plMat4* ptViewProjection = &ptView->tCameraViewProjection[0];
     const plVec4 tRowX = {ptViewProjection->col[0].x, ptViewProjection->col[1].x, ptViewProjection->col[2].x, ptViewProjection->col[3].x};
     const plVec4 tRowY = {ptViewProjection->col[0].y, ptViewProjection->col[1].y, ptViewProjection->col[2].y, ptViewProjection->col[3].y};
     const plVec4 tRowW = {ptViewProjection->col[0].w, ptViewProjection->col[1].w, ptViewProjection->col[2].w, ptViewProjection->col[3].w};
@@ -4764,7 +4807,7 @@ pl__renderer_pick_bounds_visible(const plAABB* ptBounds, const plMat4* ptViewPro
             tPlane.y >= 0.0f ? ptBounds->tMax.y : ptBounds->tMin.y,
             tPlane.z >= 0.0f ? ptBounds->tMax.z : ptBounds->tMin.z
         };
-        if(pl_dot_vec3(tPlane.xyz, tSupport) + tPlane.w < -0.0001f)
+        if(pl_dot_vec3(tPlane.xyz, pl__renderer_relative(tSupport, ptView->tOrigin)) + tPlane.w < -0.0001f)
             return false;
     }
     return true;
@@ -4894,7 +4937,7 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
         }
 
         // A missed base object must not suppress its individually positioned instances.
-        if(tGeometry.fWaterClipmapStep > 0.0f || pl__renderer_pick_bounds_visible(&ptObject->tAABB, &ptView->tViewData.tCameraViewProjection[0], tPixelNdc))
+        if(tGeometry.fWaterClipmapStep > 0.0f || pl__renderer_pick_bounds_visible(&ptObject->tAABB, &ptView->tViewData, tPixelNdc))
         {
             uint32_t uId = ptDrawableResources->tEntity.uIndex;
             
@@ -4929,7 +4972,7 @@ pl__render_view_pick_pass(plView* ptView, plBindGroupHandle tViewBG, plCommandBu
         for(uint32_t uInstanceIndex = 0; uInstanceIndex < pl_sb_size(ptDrawableResources->sbtEntities); uInstanceIndex++)
         {
             plObjectComponent* ptInstanceObject = gptEcs->get_component(ptScene->ptComponentLibrary, gptData->tObjectComponentType, ptDrawableResources->sbtEntities[uInstanceIndex]);
-            if(tGeometry.fWaterClipmapStep == 0.0f && !pl__renderer_pick_bounds_visible(&ptInstanceObject->tAABB, &ptView->tViewData.tCameraViewProjection[0], tPixelNdc))
+            if(tGeometry.fWaterClipmapStep == 0.0f && !pl__renderer_pick_bounds_visible(&ptInstanceObject->tAABB, &ptView->tViewData, tPixelNdc))
                 continue;
             plTransformComponent* ptTransform = gptEcs->get_component(ptScene->ptComponentLibrary, tTransformComponentType, ptInstanceObject->tTransform);
             
@@ -6018,13 +6061,15 @@ pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
     const plRenderEnvironment* ptEnvironment = &ptScene->tPrepared.tEnvironment;
     const float fDelta = ptScene->tSceneData.g_time - ptView->tClouds.fHistoryTime;
     const bool bTemporal = ptEnvironment->fCloudTemporalBlend > 0.0f && fabsf(ptView->tViewData.tCameraProjection[0].d[15]) < 0.5f;
-    const plVec3 tCamera = ptView->tViewData.tCameraPos.xyz;
+    const plGpuOrigin tCamera = ptView->tViewData.tOrigin;
+    const plGpuOrigin tPrevious = ptView->tClouds.tHistoryCamera;
+    const plVec3 tDelta = pl_add_vec3(pl_sub_vec3(tCamera.tHigh.xyz, tPrevious.tHigh.xyz), pl_sub_vec3(tCamera.tLow.xyz, tPrevious.tLow.xyz));
     const plVec3 tForward = pl_mul_mat4_vec4(&ptView->tViewData.tCameraViewInv[0], (plVec4){0, 0, 1, 0}).xyz;
     const bool bHistory = bTemporal && ptView->tClouds.bHistoryValid && ptView->tClouds.ulHistoryFrame + 1 == gptIO->ulFrameCount && fDelta >= 0.0f && fDelta < 0.25f &&
         ptView->tClouds.tHistorySize.x == ptView->tTargetSize.x && ptView->tClouds.tHistorySize.y == ptView->tTargetSize.y &&
         memcmp(&ptView->tClouds.tHistoryEnvironment, ptEnvironment, sizeof(*ptEnvironment)) == 0 &&
         memcmp(&ptView->tClouds.tHistoryProjection, &ptView->tViewData.tCameraProjection[0], sizeof(plMat4)) == 0 &&
-        pl_length_vec3(pl_sub_vec3(tCamera, ptView->tClouds.tHistoryCamera)) * ptScene->tSceneData.fAtmosphereConversion < 0.5f &&
+        pl_length_vec3(tDelta) * ptScene->tSceneData.fAtmosphereConversion < 0.5f &&
         pl_dot_vec3(tForward, ptView->tClouds.tHistoryForward) > 0.9f;
 
     const float fHistoryWeight = bHistory ? pl_clampf(0.0f, ptEnvironment->fCloudTemporalBlend, 0.95f) : 0.0f;
@@ -6093,7 +6138,7 @@ pl__cloud_render_half_resolution(plView* ptView, plCommandBuffer* ptCmd)
         {
             *(plCloudTemporalData*)tDynamic.pcData = (plCloudTemporalData){
                 .tPreviousViewProjection = ptView->tClouds.tHistoryViewProjection,
-                .tPreviousCamera = {.xyz = ptView->tClouds.tHistoryCamera},
+                .tCameraDelta = {.xyz = tDelta},
                 .tParams = {fHistoryWeight, fDelta, 0, 0}
             };
         }
@@ -6742,7 +6787,6 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
     ptProbe->tViewData.tViewportSize = (plVec4){.x = ptProbe->tTargetSize.x, .y = ptProbe->tTargetSize.y, .z = 1.0f, .w = 1.0f};
     const plVec3 tCapturePosition = pl__renderer_probe_position(ptScene, ptProbe, ptProbe->uActiveSample);
     ptSample->tCapturePosition = tCapturePosition;
-    ptProbe->tViewData.tCameraPos.xyz = tCapturePosition;
     const float fCaptureNearZ = ptProbe->bVisibility ? PL_PROBE_VISIBILITY_NEAR_Z : 0.26f;
     ptProbe->tViewData.fCameraRange  = pl_maxf(0.5f, ptProbeComp->fCaptureRange > 0.0f ? ptProbeComp->fCaptureRange : ptProbeComp->fRange) - fCaptureNearZ;
     ptProbe->tViewData.fCameraNearZ  = fCaptureNearZ;
@@ -6787,12 +6831,7 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
         gptCamera->set_euler(&atEnvironmentCamera[uFaceIndex], atPitchYawRoll[uFaceIndex].x, atPitchYawRoll[uFaceIndex].y, atPitchYawRoll[uFaceIndex].z);
         gptCamera->update(&atEnvironmentCamera[uFaceIndex]);
 
-        ptProbe->tViewData.tCameraProjection[uFaceIndex]     = atEnvironmentCamera[uFaceIndex].tProjMat;
-        ptProbe->tViewData.tCameraView[uFaceIndex]           = atEnvironmentCamera[uFaceIndex].tViewMat;
-        ptProbe->tViewData.tInvViewMatNoTranslation[uFaceIndex] = atEnvironmentCamera[uFaceIndex].tInvViewMatNoTranslation;
-        ptProbe->tViewData.tCameraProjectionInv[uFaceIndex]  = pl_mat4_invert(&atEnvironmentCamera[uFaceIndex].tProjMat);
-        ptProbe->tViewData.tCameraViewInv[uFaceIndex]        = pl_mat4_invert(&atEnvironmentCamera[uFaceIndex].tViewMat);
-        ptProbe->tViewData.tCameraViewProjection[uFaceIndex] = pl_mul_mat4(&atEnvironmentCamera[uFaceIndex].tProjMat, &atEnvironmentCamera[uFaceIndex].tViewMat);
+        pl__renderer_set_view_camera(&ptProbe->tViewData, uFaceIndex, &atEnvironmentCamera[uFaceIndex]);
     }
 
     // copy global buffer data for probe rendering
@@ -7112,8 +7151,7 @@ pl__renderer_probe_record_capture(plScene* ptScene, plEnvironmentProbeData* ptPr
         {
             if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_SKYBOX && ptScene->tSkyboxTexture.uIndex != 0)
             {
-                plMat4 tTransformMat = pl_mat4_translate_vec3(tCapturePosition);
-                pl__render_view_skybox_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tTransformMat, &tArea, uFace);  
+                pl__render_view_skybox_pass(ptScene, ptCmdBuffer, ptProbe->tViewBG, &tArea, uFace);
             }
             else if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_REALISTIC)
             {
@@ -9333,13 +9371,6 @@ pl__renderer_scene_create_shaders(plScene* ptScene)
                 .eStencilOpDepthFail = PL_STENCIL_OP_KEEP,
                 .eStencilOpPass      = PL_STENCIL_OP_KEEP
             },
-            .atVertexBufferLayouts = {
-                {
-                    .atAttributes = {
-                        {.eFormat = PL_VERTEX_FORMAT_FLOAT3 }
-                    }
-                }
-            },
             .atFragmentConstants = {
                 { .eType = PL_DATA_TYPE_INT },
                 { .eType = PL_DATA_TYPE_INT }
@@ -9593,7 +9624,7 @@ pl__renderer_scene_create_buffers(plScene* ptScene)
         gptStarter->get_staging_buffer(sizeof(plGpuSceneData), &ptScene->atSceneBuffer[i], "scene buffer");
         gptStarter->get_staging_buffer(PL_MAX_LIGHTS * sizeof(plGpuPointLightShadow), &ptScene->atPointLightShadowDataBuffer[i], "point shadow buffer");
         gptStarter->get_staging_buffer(PL_MAX_LIGHTS * sizeof(plGpuSpotLightShadow), &ptScene->atSpotLightShadowDataBuffer[i], "spot shadow buffer");
-        gptStarter->get_staging_buffer(4096, &ptScene->atShadowCameraBuffers[i], "shadow camera buffer");
+        gptStarter->get_staging_buffer(64 * sizeof(plGpuShadowCamera), &ptScene->atShadowCameraBuffers[i], "shadow camera buffer");
         gptStarter->get_staging_buffer(ptScene->tInit.szSkinBufferSize, &ptScene->atDynamicSkinBuffer[i], "joint buffer");
 
         gptStarter->get_staging_buffer(sizeof(plGpuPointLight) * PL_MAX_LIGHTS, &ptScene->atPointLightBuffer[i], "point light");
@@ -10402,7 +10433,7 @@ pl__renderer_probe_create_buffers(plScene* ptScene, plEnvironmentProbeData* ptPr
 {
     if(ptProbeData->bBaked)
         return;
-    gptStarter->get_staging_buffer(pl_max(4096u, pl_sb_size(ptScene->sbtDirectionLightData) * sizeof(plMat4)), &ptProbeData->tDShadowCameraBuffers, "probe directional shadow camera buffer");
+    gptStarter->get_staging_buffer(pl_max(4096u, pl_sb_size(ptScene->sbtDirectionLightData) * sizeof(plGpuShadowCamera)), &ptProbeData->tDShadowCameraBuffers, "probe directional shadow camera buffer");
     gptStarter->get_staging_buffer(4096, &ptProbeData->tSunCameraBuffers, "probe sun shadow camera buffer");
     gptStarter->get_staging_buffer(pl_max(PL_MAX_LIGHTS, pl_sb_size(ptScene->sbtDirectionLightData) * 6) * sizeof(plGpuDirectionLightShadow), &ptProbeData->tDLightShadowDataBuffer, "directional shadow buffer");
     gptStarter->get_staging_buffer(sizeof(plGpuViewData), &ptProbeData->tViewBuffer, "view buffer");
@@ -11142,7 +11173,7 @@ pl__renderer_add_lights_to_scene(plScene* ptScene, uint32_t uCount, const plEnti
         {  
             if(ptLight->tFlags & PL_LIGHT_FLAG_CAST_SHADOW)
             {
-                tRendererLight.ptShadowBufferOffset = pl__renderer_allocate_node(ptScene, &ptScene->tShadowCameraFreeList, sizeof(plMat4) * 6);
+                tRendererLight.ptShadowBufferOffset = pl__renderer_allocate_node(ptScene, &ptScene->tShadowCameraFreeList, 6);
             }
             pl_sb_push(ptScene->sbtPointLights, tRendererLight);
         }
@@ -11150,7 +11181,7 @@ pl__renderer_add_lights_to_scene(plScene* ptScene, uint32_t uCount, const plEnti
         {  
             if(ptLight->tFlags & PL_LIGHT_FLAG_CAST_SHADOW)
             {
-                tRendererLight.ptShadowBufferOffset = pl__renderer_allocate_node(ptScene, &ptScene->tShadowCameraFreeList, sizeof(plMat4));
+                tRendererLight.ptShadowBufferOffset = pl__renderer_allocate_node(ptScene, &ptScene->tShadowCameraFreeList, 1);
             }
             pl_sb_push(ptScene->sbtSpotLights, tRendererLight);
         }
@@ -11826,7 +11857,6 @@ pl__renderer_update_sky_probe(plScene* ptScene)
     // for(uint32_t uProbeIndex = 0; uProbeIndex < uProbeCount; uProbeIndex++)
     {
         ptScene->tDefaultProbeData.tViewData.tViewportSize = (plVec4){.x = ptScene->tDefaultProbeData.tTargetSize.x, .y = ptScene->tDefaultProbeData.tTargetSize.y, .z = 1.0f, .w = 1.0f};
-        ptScene->tDefaultProbeData.tViewData.tCameraPos.xyz = (plVec3){0};
         ptScene->tDefaultProbeData.tViewData.fCameraRange  = 100000.0f - 0.26f;
         ptScene->tDefaultProbeData.tViewData.fCameraNearZ  = 0.26f;
         ptScene->tDefaultProbeData.tViewData.fAspectRatio  = 1.0f;
@@ -11868,12 +11898,7 @@ pl__renderer_update_sky_probe(plScene* ptScene)
             gptCamera->set_euler(&atEnvironmentCamera[uFaceIndex], atPitchYawRoll[uFaceIndex].x, atPitchYawRoll[uFaceIndex].y, atPitchYawRoll[uFaceIndex].z);
             gptCamera->update(&atEnvironmentCamera[uFaceIndex]);
 
-            ptScene->tDefaultProbeData.tViewData.tCameraProjection[uFaceIndex]     = atEnvironmentCamera[uFaceIndex].tProjMat;
-            ptScene->tDefaultProbeData.tViewData.tCameraView[uFaceIndex]           = atEnvironmentCamera[uFaceIndex].tViewMat;
-            ptScene->tDefaultProbeData.tViewData.tInvViewMatNoTranslation[uFaceIndex] = atEnvironmentCamera[uFaceIndex].tInvViewMatNoTranslation;
-            ptScene->tDefaultProbeData.tViewData.tCameraProjectionInv[uFaceIndex]  = pl_mat4_invert(&atEnvironmentCamera[uFaceIndex].tProjMat);
-            ptScene->tDefaultProbeData.tViewData.tCameraViewInv[uFaceIndex]        = pl_mat4_invert(&atEnvironmentCamera[uFaceIndex].tViewMat);
-            ptScene->tDefaultProbeData.tViewData.tCameraViewProjection[uFaceIndex] = pl_mul_mat4(&atEnvironmentCamera[uFaceIndex].tProjMat, &atEnvironmentCamera[uFaceIndex].tViewMat);
+            pl__renderer_set_view_camera(&ptScene->tDefaultProbeData.tViewData, uFaceIndex, &atEnvironmentCamera[uFaceIndex]);
         }
 
         // copy global buffer data for probe rendering
@@ -11990,8 +12015,7 @@ pl__renderer_update_sky_probe(plScene* ptScene)
             
             if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_SKYBOX && ptScene->tSkyboxTexture.uIndex != 0)
             {
-                plMat4 tTransformMat = pl_identity_mat4();
-                pl__render_view_skybox_pass(ptScene, ptCmdBuffer, ptScene->tDefaultProbeData.tViewBG, &tTransformMat, &tArea, uFace);  
+                pl__render_view_skybox_pass(ptScene, ptCmdBuffer, ptScene->tDefaultProbeData.tViewBG, &tArea, uFace);
             }
             else if(ptEnvironment->eMode == PL_RENDERER_SKY_MODE_REALISTIC)
             {

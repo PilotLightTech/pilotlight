@@ -3,6 +3,7 @@
 #define PL_VIEW_SET_LOCATION 0
 #define PL_CLUSTER_WRITE
 #include "pl_bg_view.inc"
+#include "pl_math.glsl"
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -17,12 +18,12 @@ cluster_corner(vec2 ndc, float depth)
 }
 
 bool
-intersects(vec3 worldPosition, float radius, vec3 lo, vec3 hi)
+intersects(vec3 relativePosition, float radius, vec3 lo, vec3 hi)
 {
     // Nonpositive range denotes an unbounded light in pl_lights.glsl.
     if(radius <= 0.0)
         return true;
-    vec3 center = (tViewInfo.tData.tCameraView[0] * vec4(worldPosition, 1.0)).xyz;
+    vec3 center = (tViewInfo.tData.tCameraView[0] * vec4(relativePosition, 1.0)).xyz;
     vec3 delta = center - clamp(center, lo, hi);
     float paddedRadius = radius + 0.0001 * max(1.0, radius);
     return dot(delta, delta) <= paddedRadius * paddedRadius;
@@ -68,7 +69,7 @@ void main()
     for(int i = 0; i < tViewInfo.tData.iClusterPointCount; ++i)
     {
         plGpuPointLight light = tPointLightInfo.atData[i];
-        if(!intersects(light.tPosition, light.fRange, lo, hi))
+        if(!intersects(pl_relative_position(light.tPosition, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz), light.fRange, lo, hi))
             continue;
         if(count < PL_CLUSTER_LIGHT_CAPACITY)
             tClusterData.auData[base + 2u + count] = uint(i);
@@ -83,7 +84,7 @@ void main()
         plGpuSpotLight light = tSpotLightInfo.atData[i];
         
         // Range sphere conservatively encloses the entire spot cone.
-        if(!intersects(light.tPosition, light.fRange, lo, hi))
+        if(!intersects(pl_relative_position(light.tPosition, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz), light.fRange, lo, hi))
             continue;
         if(count < PL_CLUSTER_LIGHT_CAPACITY)
             tClusterData.auData[base + 2u + PL_CLUSTER_LIGHT_CAPACITY + count] = uint(i);

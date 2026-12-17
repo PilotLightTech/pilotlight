@@ -535,7 +535,7 @@ typedef struct _plViewClouds
     plVec2              tHistorySize; // active viewport size, not texture capacity
     plMat4              tHistoryViewProjection;
     plMat4              tHistoryProjection;
-    plVec3              tHistoryCamera;
+    plGpuOrigin         tHistoryCamera;
     plVec3              tHistoryForward;
     plRenderEnvironment tHistoryEnvironment;
 } plViewClouds;

@@ -84,7 +84,7 @@ void main()
 
     vec2 tSkyUV = (vec2(tPixel) + vec2(0.5)) / vec2(tOutputSize);
 
-    float fCameraAltitude = max(tViewInfo.tData.tCameraPos.y * tGpuScene.tData.fAtmosphereConversion, 0.0);
+    float fCameraAltitude = max(tViewInfo.tData.tOrigin.tHigh.y * tGpuScene.tData.fAtmosphereConversion, 0.0);
 
     float fCameraSurfaceOffset = max(tGpuScene.tData.planetRadius * 1e-7, 1e-6);
 

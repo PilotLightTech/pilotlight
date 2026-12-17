@@ -4,6 +4,7 @@
 #include "pl_math.glsl"
 #include "pl_shader_interop_terrain.h"
 #include "pl_bg_scene.inc"
+#define PL_GBUFFER_VIEW
 #include "pl_bg_view.inc"
 #include "pl_probe.glsl"
 
@@ -20,7 +21,7 @@ layout(constant_id = 0) const int tShaderDebugMode = 0;
 // input
 layout(location = 0) in struct plShaderIn {
     vec4 tColor;
-    vec3 tWorldPosition;
+    vec3 tRelativePosition;
     vec3 tWorldNormal;
     vec2 tUV[2];
     mat3 tTBN;
@@ -74,8 +75,8 @@ vec4 terrain_sample_triplanar(
 void main() 
 {
 
-    // vec3 dx = dFdx(tShaderIn.tWorldPosition);
-    // vec3 dy = dFdy(tShaderIn.tWorldPosition);
+    // vec3 dx = dFdx(tShaderIn.tRelativePosition);
+    // vec3 dy = dFdy(tShaderIn.tRelativePosition);
     // vec3 normal = normalize(cross(dy, dx));
 
     // vec2 tUVActual = tShaderIn.tUV[0];
@@ -85,10 +86,10 @@ void main()
     vec3 normal = normalize(tShaderIn.tWorldNormal);
     // vec4 diffuse = pl_srgb_to_linear(texture(sampler2D(at2DTextures[tObjectInfo.tData.uTextureIndex], tSamplerLinearRepeat), tUVActual));
 
-    float height = tShaderIn.tWorldPosition.y;
+    float height = tViewInfo.tData.tOrigin.tHigh.y + (tViewInfo.tData.tOrigin.tLow.y + tShaderIn.tRelativePosition.y);
 
     // float noise = terrain_noise(
-    //     tShaderIn.tWorldPosition.xz / 200.0
+    //     tShaderIn.tRelativePosition.xz / 200.0
     // );
 
     // height += (noise - 0.5) * 100.0;
@@ -158,7 +159,7 @@ void main()
         outAOMetalnessRoughness += AoMetalnessRoughness * weights[i];
     }
 
-    tBaseColor.rgb = pl_apply_decals(tBaseColor.rgb, tShaderIn.tWorldPosition, tShaderIn.tWorldNormal);
+    tBaseColor.rgb = pl_apply_decals(tBaseColor.rgb, tShaderIn.tRelativePosition, tShaderIn.tWorldNormal);
     normal = normalize(normal);
     outAlbedo = tBaseColor;
     outNormal = vec2(0);
@@ -244,5 +245,5 @@ void main()
     if(tShaderDebugMode == PL_SHADER_DEBUG_PROBE_SELECTION)
         outAlbedo = vec4(pl_probe_debug_color(tObjectInfo.tData.uProbeSelection), 1.0);
     if(tShaderDebugMode == PL_SHADER_DEBUG_PROBE_VISIBILITY)
-        outAlbedo = vec4(pl_probe_visibility_debug(tObjectInfo.tData.uProbeSelection, tShaderIn.tWorldPosition, normalize(tShaderIn.tWorldNormal)), 1.0);
+        outAlbedo = vec4(pl_probe_visibility_debug(tObjectInfo.tData.uProbeSelection, tShaderIn.tRelativePosition, normalize(tShaderIn.tWorldNormal)), 1.0);
 }

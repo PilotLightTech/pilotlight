@@ -73,6 +73,15 @@ typedef void (*plDrawCallback)(const plDrawList2D*, const plDrawCommand*);
 // [SECTION] structs for backends
 //-----------------------------------------------------------------------------
 
+typedef struct _plDraw3DData
+{
+    plMat4 tMVP;
+    plVec4 tOriginHigh;
+    plVec4 tOriginLow;
+    float  fAspect;
+    float  afPadding[3];
+} plDraw3DData;
+
 typedef struct _plDrawVertex
 {
     float    afPos[2];
@@ -5100,7 +5109,7 @@ pl_draw_submit_2d_drawlist(plDrawList2D* ptDrawlist, plCommandBuffer* ptCommandB
 // Geometry is append-only between resets, so byte counts identify changes.
 // Replace submitted buffers instead of overwriting data used by in-flight draws.
 static void
-pl__submit_persistent_3d_geometry(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandBuffer, const plPipelineEntry* ptEntry, const plMat4* ptMVP, float fAspectRatio)
+pl__submit_persistent_3d_geometry(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandBuffer, const plPipelineEntry* ptEntry, const plDraw3DData* ptData)
 {
     plDevice* ptDevice = gptDrawCtx->ptDevice;
     for(uint32_t i = 0; i < 2; i++)
@@ -5136,17 +5145,8 @@ pl__submit_persistent_3d_geometry(plDrawList3D* ptDrawlist, plCommandBuffer* ptC
             ptCache->uIndexBytes = uIndexBytes;
             PL_DRAW_STAT("draw / uploaded bytes", (double)uVertexBytes + uIndexBytes);
         }
-        struct {
-            plMat4 tMVP;
-            float  fAspect;
-            int    aiPadding[3];
-        } tData = {
-            *ptMVP,
-            fAspectRatio,
-            {0}
-        };
-        plDynamicBinding tDynamic = pl_allocate_dynamic_data(gptGfx, ptDevice, &gptDrawCtx->tCurrentDynamicDataBlock, sizeof(tData));
-        memcpy(tDynamic.pcData, &tData, sizeof(tData));
+        plDynamicBinding tDynamic = pl_allocate_dynamic_data(gptGfx, ptDevice, &gptDrawCtx->tCurrentDynamicDataBlock, sizeof(*ptData));
+        memcpy(tDynamic.pcData, ptData, sizeof(*ptData));
         const plShaderHandle tShader = i ? ptEntry->tSecondaryPipeline : ptEntry->tRegularPipeline;
         gptGfx->bind_vertex_buffer(ptCommandBuffer, ptCache->tVertexBuffer);
         gptGfx->bind_shader(ptCommandBuffer, tShader);
@@ -5163,7 +5163,7 @@ pl__submit_persistent_3d_geometry(plDrawList3D* ptDrawlist, plCommandBuffer* ptC
 }
 
 void
-pl_draw_submit_3d_drawlist(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandBuffer, float fWidth, float fHeight, const plMat4* ptMVP, plDrawFlags tFlags, uint32_t uMSAASampleCount, const plRenderAttachmentInfo* ptFormatInfo)
+pl_draw_submit_3d_drawlist_relative(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandBuffer, float fWidth, float fHeight, const plMat4* ptMVP, plVec3d tOrigin, plDrawFlags tFlags, uint32_t uMSAASampleCount, const plRenderAttachmentInfo* ptFormatInfo)
 {
     gptGfx->push_debug_group(ptCommandBuffer, "3D Draw", (plVec4){0.33f, 0.02f, 0.10f, 1.0f});
 
@@ -5172,16 +5172,25 @@ pl_draw_submit_3d_drawlist(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandB
 
     const plPipelineEntry* ptEntry = pl__get_3d_pipeline(uMSAASampleCount, tFlags, ptFormatInfo);
 
-    const float fAspectRatio = fWidth / fHeight;
+    plDraw3DData tData = {
+        .tMVP    = *ptMVP,
+        .fAspect = fWidth / fHeight
+    };
+
+    for(uint32_t i = 0; i < 3; i++)
+    {
+        tData.tOriginHigh.d[i] = (float)tOrigin.d[i];
+        tData.tOriginLow.d[i] = (float)(tOrigin.d[i] - tData.tOriginHigh.d[i]);
+    }
 
     const plScissor tScissor = {
-        .uWidth = (uint32_t)fWidth,
+        .uWidth  = (uint32_t)fWidth,
         .uHeight = (uint32_t)fHeight
     };
 
     const plRenderViewport tViewport = {
-        .fWidth = fWidth,
-        .fHeight = fHeight,
+        .fWidth    = fWidth,
+        .fHeight   = fHeight,
         .fMaxDepth = 1.0f
     };
 
@@ -5190,7 +5199,7 @@ pl_draw_submit_3d_drawlist(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandB
 
     // regular 3D
     if(ptDrawlist->tFlags & PL_DRAW_LIST_3D_FLAG_PERSISTENT)
-        pl__submit_persistent_3d_geometry(ptDrawlist, ptCommandBuffer, ptEntry, ptMVP, fAspectRatio);
+        pl__submit_persistent_3d_geometry(ptDrawlist, ptCommandBuffer, ptEntry, &tData);
 
     if(!(ptDrawlist->tFlags & PL_DRAW_LIST_3D_FLAG_PERSISTENT) && pl_sb_size(ptDrawlist->sbtSolidVertexBuffer) > 0)
     {
@@ -5256,9 +5265,8 @@ pl_draw_submit_3d_drawlist(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandB
         char* pucMappedIndexBufferLocation = ptIndexBuffer->tMemoryAllocation.pHostMapped;
         memcpy(&pucMappedIndexBufferLocation[gptDrawCtx->auIndexBufferOffset[uFrameIdx]], ptDrawlist->sbtSolidIndexBuffer, sizeof(uint32_t) * pl_sb_size(ptDrawlist->sbtSolidIndexBuffer));
 
-        plDynamicBinding tSolidDynamicData = pl_allocate_dynamic_data(gptGfx, gptDrawCtx->ptDevice, &gptDrawCtx->tCurrentDynamicDataBlock, sizeof(plMat4));
-        plMat4* ptSolidDynamicData = (plMat4*)tSolidDynamicData.pcData;
-        *ptSolidDynamicData = *ptMVP;
+        plDynamicBinding tSolidDynamicData = pl_allocate_dynamic_data(gptGfx, ptDevice, &gptDrawCtx->tCurrentDynamicDataBlock, sizeof(tData));
+        memcpy(tSolidDynamicData.pcData, &tData, sizeof(tData));
 
         gptGfx->bind_vertex_buffer(ptCommandBuffer, ptBufferInfo->tVertexBuffer);
         gptGfx->bind_shader(ptCommandBuffer, ptEntry->tRegularPipeline);
@@ -5350,17 +5358,8 @@ pl_draw_submit_3d_drawlist(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandB
         char* pucMappedIndexBufferLocation = ptIndexBuffer->tMemoryAllocation.pHostMapped;
         memcpy(&pucMappedIndexBufferLocation[gptDrawCtx->auIndexBufferOffset[uFrameIdx]], ptDrawlist->sbtLineIndexBuffer, sizeof(uint32_t) * pl_sb_size(ptDrawlist->sbtLineIndexBuffer));
 
-        typedef struct _plLineDynamiceData
-        {
-            plMat4 tMVP;
-            float fAspect;
-            int   padding[3];
-        } plLineDynamiceData;
-
-        plDynamicBinding tLineDynamicData = pl_allocate_dynamic_data(gptGfx, gptDrawCtx->ptDevice, &gptDrawCtx->tCurrentDynamicDataBlock, sizeof(plLineDynamiceData));
-        plLineDynamiceData* ptLineDynamicData = (plLineDynamiceData*)tLineDynamicData.pcData;
-        ptLineDynamicData->tMVP = *ptMVP;
-        ptLineDynamicData->fAspect = fAspectRatio;
+        plDynamicBinding tLineDynamicData = pl_allocate_dynamic_data(gptGfx, ptDevice, &gptDrawCtx->tCurrentDynamicDataBlock, sizeof(tData));
+        memcpy(tLineDynamicData.pcData, &tData, sizeof(tData));
 
         gptGfx->bind_vertex_buffer(ptCommandBuffer, ptBufferInfo->tVertexBuffer);
         gptGfx->bind_shader(ptCommandBuffer, ptEntry->tSecondaryPipeline);
@@ -5403,7 +5402,8 @@ pl_draw_submit_3d_drawlist(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandB
     for(uint32_t i = 0; i < uTextCount; i++)
     {
         const plDraw3DText* ptText = &ptDrawlist->sbtTextEntries[i];
-        plVec4 tPos = pl_mul_mat4_vec4(ptMVP, (plVec4){.xyz = ptText->tP, .w = 1});
+        plVec3 tRelative = pl_sub_vec3(pl_sub_vec3(ptText->tP, tData.tOriginHigh.xyz), tData.tOriginLow.xyz);
+        plVec4 tPos = pl_mul_mat4_vec4(ptMVP, (plVec4){.xyz = tRelative, .w = 1});
         tPos = pl_div_vec4_scalarf(tPos, tPos.w);
         if(!(tPos.z < 0.0f || tPos.z > 1.0f))
         {
@@ -5423,6 +5423,12 @@ pl_draw_submit_3d_drawlist(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandB
     pl_draw_submit_2d_layer(ptDrawlist->ptLayer);
     pl_draw_submit_2d_drawlist(ptDrawlist->pt2dDrawlist, ptCommandBuffer, fWidth, fHeight, uMSAASampleCount, ptFormatInfo);
     gptGfx->pop_debug_group(ptCommandBuffer);
+}
+
+void
+pl_draw_submit_3d_drawlist(plDrawList3D* ptDrawlist, plCommandBuffer* ptCommandBuffer, float fWidth, float fHeight, const plMat4* ptMVP, plDrawFlags tFlags, uint32_t uMSAASampleCount, const plRenderAttachmentInfo* ptFormatInfo)
+{
+    pl_draw_submit_3d_drawlist_relative(ptDrawlist, ptCommandBuffer, fWidth, fHeight, ptMVP, (plVec3d){0}, tFlags, uMSAASampleCount, ptFormatInfo);
 }
 
 plBindGroupPool*
@@ -6051,6 +6057,7 @@ pl_load_draw_ext(plApiRegistryI* ptApiRegistry, bool bReload)
         .add_bezier_cubic              = pl_draw_add_bezier_cubic,
         .submit_2d_drawlist            = pl_draw_submit_2d_drawlist,
         .submit_3d_drawlist            = pl_draw_submit_3d_drawlist,
+        .submit_3d_drawlist_relative   = pl_draw_submit_3d_drawlist_relative,
         .create_bind_group_for_texture = pl_draw_create_bind_group_for_texture,
         .get_bind_group_pool           = pl_draw_get_bind_group_pool,
         .use_nearest_sampler           = pl_draw_use_nearest_sampler,

@@ -1,7 +1,7 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : enable
 #include "pl_bg_scene.inc"
-#include "pl_cloud_density.glsl"
+#include "pl_cloud_math.glsl"
 
 // 32 deep-opacity slices packed vertically; one invocation integrates a column.
 layout(set = 1, binding = 0, r32f) uniform image2D tShadowAtlas;

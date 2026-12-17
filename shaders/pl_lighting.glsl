@@ -13,7 +13,7 @@
 void
 pl_probe_accumulate_sh(int iProbeIndex, vec3 tPosition, vec3 n, float fWeight, inout vec3 atSH[9])
 {
-    plGpuProbe tProbe = tProbeData.atData[iProbeIndex];
+    plGpuProbe tProbe = pl_relative_probe(iProbeIndex);
     if(tProbe.iGridX == 0)
     {
         for(int i = 0; i < 9; i++)
@@ -97,18 +97,19 @@ getIBLGGXFresnel(vec3 n, vec3 v, float roughness, vec3 F0, float specularWeight,
 }
 
 vec3
-getIBLRadianceGGX(vec3 n, vec3 v, float roughness, int u_MipCount, vec3 tWorldPos, int iProbeIndex)
+getIBLRadianceGGX(vec3 n, vec3 v, float roughness, int u_MipCount, vec3 tRelativePos, int iProbeIndex)
 {
     float NdotV = clampedDot(n, v);
     float lod = roughness * float(u_MipCount - 1);
     vec3 reflection = normalize(reflect(-v, n));
 
-    if(bool(tProbeData.atData[iProbeIndex].iParallaxCorrection))
+    plGpuProbe probe = pl_relative_probe(iProbeIndex);
+    if(bool(probe.iParallaxCorrection))
     {
 
         // Find the ray intersection with box plane
-        vec3 FirstPlaneIntersect = (tProbeData.atData[iProbeIndex].tMax.xyz - tWorldPos) / reflection;
-        vec3 SecondPlaneIntersect = (tProbeData.atData[iProbeIndex].tMin.xyz - tWorldPos) / reflection;
+        vec3 FirstPlaneIntersect = (probe.tMax.xyz - tRelativePos) / reflection;
+        vec3 SecondPlaneIntersect = (probe.tMin.xyz - tRelativePos) / reflection;
         
         // Get the furthest of these intersections along the ray
         // (Ok because x/0 give +inf and -x/0 give –inf )
@@ -118,10 +119,10 @@ getIBLRadianceGGX(vec3 n, vec3 v, float roughness, int u_MipCount, vec3 tWorldPo
         float Distance = min(min(FurthestPlane.x, FurthestPlane.y), FurthestPlane.z);
 
         // Get the intersection position
-        vec3 IntersectPositionWS = tWorldPos + reflection * Distance;
+        vec3 intersection = tRelativePos + reflection * Distance;
         
         // Get corrected reflection
-        reflection = IntersectPositionWS - tProbeData.atData[iProbeIndex].tPosition;
+        reflection = intersection - probe.tPosition;
     }
 
     vec4 specularSample = getSpecularSample(reflection, lod, iProbeIndex);
@@ -132,7 +133,7 @@ getIBLRadianceGGX(vec3 n, vec3 v, float roughness, int u_MipCount, vec3 tWorldPo
 }
 
 vec3
-getIBLRadianceAnisotropy(vec3 n, vec3 v, float roughness, float anisotropy, vec3 anisotropyDirection, int u_MipCount, vec3 tWorldPos, int iProbeIndex)
+getIBLRadianceAnisotropy(vec3 n, vec3 v, float roughness, float anisotropy, vec3 anisotropyDirection, int u_MipCount, vec3 tRelativePos, int iProbeIndex)
 {
     float NdotV = clampedDot(n, v);
 
@@ -146,12 +147,13 @@ getIBLRadianceAnisotropy(vec3 n, vec3 v, float roughness, float anisotropy, vec3
     float lod = roughness * float(u_MipCount - 1);
     vec3 reflection = normalize(reflect(-v, bentNormal));
 
-    if(bool(tProbeData.atData[iProbeIndex].iParallaxCorrection))
+    plGpuProbe probe = pl_relative_probe(iProbeIndex);
+    if(bool(probe.iParallaxCorrection))
     {
 
         // Find the ray intersection with box plane
-        vec3 FirstPlaneIntersect = (tProbeData.atData[iProbeIndex].tMax.xyz - tWorldPos) / reflection;
-        vec3 SecondPlaneIntersect = (tProbeData.atData[iProbeIndex].tMin.xyz - tWorldPos) / reflection;
+        vec3 FirstPlaneIntersect = (probe.tMax.xyz - tRelativePos) / reflection;
+        vec3 SecondPlaneIntersect = (probe.tMin.xyz - tRelativePos) / reflection;
         
         // Get the furthest of these intersections along the ray
         // (Ok because x/0 give +inf and -x/0 give –inf )
@@ -161,10 +163,10 @@ getIBLRadianceAnisotropy(vec3 n, vec3 v, float roughness, float anisotropy, vec3
         float Distance = min(min(FurthestPlane.x, FurthestPlane.y), FurthestPlane.z);
 
         // Get the intersection position
-        vec3 IntersectPositionWS = tWorldPos + reflection * Distance;
+        vec3 intersection = tRelativePos + reflection * Distance;
         
         // Get corrected reflection
-        reflection = IntersectPositionWS - tProbeData.atData[iProbeIndex].tPosition;
+        reflection = intersection - probe.tPosition;
     }
 
     vec4 specularSample = getSpecularSample(reflection, lod, iProbeIndex);
@@ -363,10 +365,10 @@ vec3 getPunctualRadianceTransmission(vec3 normal, vec3 view, vec3 pointToLight, 
 // Projecting them analytically avoids undefined derivatives across cascade/atlas edges.
 vec3 plShadowWorldDx;
 vec3 plShadowWorldDy;
-void pl_shadow_surface(vec3 worldPosition)
+void pl_shadow_surface(vec3 relativePosition)
 {
-    plShadowWorldDx = dFdx(worldPosition);
-    plShadowWorldDy = dFdy(worldPosition);
+    plShadowWorldDx = dFdx(relativePosition);
+    plShadowWorldDy = dFdy(relativePosition);
 }
 
 struct plShadowReceiver
@@ -493,7 +495,7 @@ float computeProbeWeights(vec3 P, vec3 R, float alignPow, int count, in int aiAc
     int K = count;
     for (int i = 0; i < K; ++i)
     {
-        weights[i] = probeWeightAt(tProbeData.atData[aiActiveProbes[i]], P, R, alignPow);
+        weights[i] = probeWeightAt(pl_relative_probe(aiActiveProbes[i]), P, R, alignPow);
         W += weights[i];
     }
 

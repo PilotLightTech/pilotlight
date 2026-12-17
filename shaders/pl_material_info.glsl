@@ -87,7 +87,7 @@ pl_get_normal_info(int iMaterialIndex)
     //   uv_dy = vec2(0.0, 1.0);
     // }
 
-    // vec3 t_ = (uv_dy.t * dFdx(tShaderIn.tWorldPosition) - uv_dx.t * dFdy(tShaderIn.tWorldPosition)) / (uv_dx.s * uv_dy.t - uv_dy.s * uv_dx.t);
+    // vec3 t_ = (uv_dy.t * dFdx(tShaderIn.tRelativePosition) - uv_dx.t * dFdy(tShaderIn.tRelativePosition)) / (uv_dx.s * uv_dy.t - uv_dy.s * uv_dx.t);
 
     // Compute geometrical TBN:
             // Trivial TBN computation, present as vertex attribute.
@@ -96,8 +96,8 @@ pl_get_normal_info(int iMaterialIndex)
     vec3 b = normalize(tShaderIn.tTBN[1]);
     vec3 ng = normalize(tShaderIn.tTBN[2]);
 
-    vec3 dpdx = dFdx(tShaderIn.tWorldPosition);
-    vec3 dpdy = dFdy(tShaderIn.tWorldPosition);
+    vec3 dpdx = dFdx(tShaderIn.tRelativePosition);
+    vec3 dpdy = dFdy(tShaderIn.tRelativePosition);
 
     float det = uv_dx.x * uv_dy.y - uv_dx.y * uv_dy.x;
 

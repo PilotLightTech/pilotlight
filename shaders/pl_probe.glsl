@@ -2,9 +2,21 @@
 #define PL_PROBE_GLSL
 
 // Probe helpers that read scene resources (probe records, selections, bindless
-// textures). Include after pl_bg_scene.inc.
+// textures). Include after pl_bg_scene.inc and pl_bg_view.inc.
 
+#include "pl_math.glsl"
 #include "pl_probe_common.glsl"
+
+// Probe records keep world-space bounds; shift them into the view's frame.
+plGpuProbe
+pl_relative_probe(int index)
+{
+    plGpuProbe probe = tProbeData.atData[index];
+    probe.tPosition = pl_relative_position(probe.tPosition, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz);
+    probe.tMin.xyz = pl_relative_position(probe.tMin.xyz, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz);
+    probe.tMax.xyz = pl_relative_position(probe.tMax.xyz, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz);
+    return probe;
+}
 
 //-----------------------------------------------------------------------------
 // [SECTION] diffuse probe volumes
@@ -68,7 +80,7 @@ pl_probe_visibility_debug(uint uSelection, vec3 tPosition, vec3 n)
     int aiProbes[3] = int[3](tSelection.iProbe0, tSelection.iProbe1, tSelection.iProbe2);
     for(int i = 0; i < tSelection.iCount; i++)
     {
-        plGpuProbe tProbe = tProbeData.atData[aiProbes[i]];
+        plGpuProbe tProbe = pl_relative_probe(aiProbes[i]);
         if(tProbe.iGridX == 0 || tProbe.uVisibilitySampler == 0u)
             continue;
         int aiRows[8]; float afWeights[8];

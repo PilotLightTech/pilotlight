@@ -4,11 +4,11 @@
 // Use projected world position instead of framebuffer coordinates so viewport
 // origin conventions do not affect cluster lookup.
 int
-pl_cluster_base(vec3 worldPosition, uint viewIndex)
+pl_cluster_base(vec3 relativePosition, uint viewIndex)
 {
     if(tViewInfo.tData.iClusterEnabled == 0 || viewIndex != 0u)
         return -1;
-    vec4 position = tViewInfo.tData.tCameraView[0] * vec4(worldPosition, 1.0);
+    vec4 position = tViewInfo.tData.tCameraView[0] * vec4(relativePosition, 1.0);
     float nearZ = tViewInfo.tData.fCameraNearZ;
     float farZ = nearZ + tViewInfo.tData.fCameraRange;
     if(position.z < nearZ || position.z > farZ)

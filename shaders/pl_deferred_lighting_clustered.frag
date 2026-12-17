@@ -50,13 +50,13 @@ void main()
     uint viewIndex = tObjectInfo.tData.uGlobalIndex;
     vec4 viewPosition = tViewInfo.tData.tCameraProjectionInv[viewIndex] * vec4(ndc, depth, 1.0);
     viewPosition /= viewPosition.w;
-    vec3 worldPosition = (tViewInfo.tData.tCameraViewInv[viewIndex] * viewPosition).xyz;
-    pl_shadow_surface(worldPosition.xyz);
+    vec3 relativePosition = (tViewInfo.tData.tCameraViewInv[viewIndex] * viewPosition).xyz;
+    pl_shadow_surface(relativePosition.xyz);
     if(packedMaterial.a == 0.0)
         discard;
 
     vec3 n = Decode(subpassLoad(tNormalTexture).xy);
-    vec3 v = normalize(tViewInfo.tData.tCameraPos.xyz - worldPosition);
+    vec3 v = normalize(-relativePosition);
     MaterialInfo materialInfo;
     materialInfo.baseColor = subpassLoad(tAlbedoSampler).rgb;
     materialInfo.f0_dielectric = vec3(0.04);
@@ -68,13 +68,13 @@ void main()
     materialInfo.metallic = packedMaterial.g;
     bool shadows = bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_SHADOWS)
         && bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_SHADOWS);
-    int base = pl_cluster_base(worldPosition, viewIndex);
+    int base = pl_cluster_base(relativePosition, viewIndex);
     int pointCount = pl_cluster_count(base, 0, tViewInfo.tData.iClusterPointCount);
     int spotCount = pl_cluster_count(base, 1, tViewInfo.tData.iClusterSpotCount);
     vec3 color = vec3(0.0);
     for(int i = 0; i < pointCount; ++i)
-        color += pl_deferred_point(pl_cluster_light(base, 0, i), worldPosition, n, v, materialInfo, shadows);
+        color += pl_deferred_point(pl_cluster_light(base, 0, i), relativePosition, n, v, materialInfo, shadows);
     for(int i = 0; i < spotCount; ++i)
-        color += pl_deferred_spot(pl_cluster_light(base, 1, i), worldPosition, n, v, materialInfo, shadows);
+        color += pl_deferred_spot(pl_cluster_light(base, 1, i), relativePosition, n, v, materialInfo, shadows);
     outColor = vec4(color, 0.0);
 }

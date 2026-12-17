@@ -8,7 +8,6 @@ layout(set = 3, binding = 0) uniform PL_DYNAMIC_DATA
 } tObjectInfo;
 
 layout (location=0) in vec2 uv;
-layout (location=1) in vec2 camPos;
 layout (location=0) out vec4 fragColor;
 
 float
@@ -36,7 +35,7 @@ max2(vec2 v)
 }
 
 vec4
-gridColor(vec2 uv, vec2 camPos)
+gridColor(vec2 uv)
 {
   vec2 dudv = vec2(
     length(vec2(dFdx(uv.x), dFdy(uv.x))),
@@ -56,13 +55,14 @@ gridColor(vec2 uv, vec2 camPos)
 
   // set grid coordinates to the centers of anti-aliased lines for subsequent alpha calculations
   uv += dudv * 0.5;
+  vec2 high = vec2(tObjectInfo.tData.fCameraXPos, tObjectInfo.tData.fCameraZPos);
+  vec2 low = vec2(tObjectInfo.tData.fCameraXLow, tObjectInfo.tData.fCameraZLow);
+  vec2 local = uv + low;
 
   // calculate absolute distances to cell line centers for each lod and pick max X/Y to get coverage alpha value
-  float lod0a = max2( vec2(1.0) - abs(satv(mod(uv, lod0) / dudv) * 2.0 - vec2(1.0)) );
-  float lod1a = max2( vec2(1.0) - abs(satv(mod(uv, lod1) / dudv) * 2.0 - vec2(1.0)) );
-  float lod2a = max2( vec2(1.0) - abs(satv(mod(uv, lod2) / dudv) * 2.0 - vec2(1.0)) );
-
-  uv -= camPos;
+  float lod0a = max2( vec2(1.0) - abs(satv(mod(local + mod(high, lod0), lod0) / dudv) * 2.0 - vec2(1.0)) );
+  float lod1a = max2( vec2(1.0) - abs(satv(mod(local + mod(high, lod1), lod1) / dudv) * 2.0 - vec2(1.0)) );
+  float lod2a = max2( vec2(1.0) - abs(satv(mod(local + mod(high, lod2), lod2) / dudv) * 2.0 - vec2(1.0)) );
 
   vec3 view_dir = normalize(tObjectInfo.tData.tViewDirection.xyz);
   // float op_gracing = 1.0 - pow(1.0 - abs(dot(view_dir, vec3(0.0, 1.0, 0.0))), 16);
@@ -84,5 +84,5 @@ gridColor(vec2 uv, vec2 camPos)
 
 void main()
 {
-  fragColor = gridColor(uv, camPos);
+  fragColor = gridColor(uv);
 }

@@ -4,6 +4,7 @@
 #extension GL_EXT_nonuniform_qualifier : enable
 #include "pl_bg_scene.inc"
 #include "pl_bg_view.inc"
+#include "pl_math.glsl"
 #include "pl_water.glsl"
 
 //-----------------------------------------------------------------------------
@@ -35,13 +36,14 @@ layout(location = 0) flat out struct plShaderOut {
 void main()
 {
     vec4 inPosition  = vec4(inPos, 1.0);
-    vec4 pos = tObjectInfo.tData.tModel * inPosition;
+    mat4 model = pl_relative_model(tObjectInfo.tData.tModel, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz);
+    vec4 pos = model * inPosition;
     if(tObjectInfo.tData.fWaterClipmapStep > 0.0)
     {
         vec2 p;
         plGpuWater water = tMaterialInfo.atMaterials[tObjectInfo.tData.iMaterialIndex].tWater;
-        pos = vec4(pl_water_clipmap_position(inPos, tObjectInfo.tData.fWaterClipmapStep, tObjectInfo.tData.tModel[3].y,
-            tViewInfo.tData.tCameraPos.xz, tGpuScene.tData.g_time, water, p), 1);
+        pos = vec4(pl_water_clipmap_position(inPos, tObjectInfo.tData.fWaterClipmapStep, model[3].y,
+            tGpuScene.tData.g_time, water, p), 1);
     }
     gl_Position = tViewInfo.tData.tCameraViewProjection[0] * pos;
     tShaderOut.uID = tObjectInfo.tData.uID;

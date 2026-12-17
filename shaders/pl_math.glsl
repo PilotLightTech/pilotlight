@@ -203,4 +203,27 @@ const mat4 biasMat = mat4(
 	0.5, 0.5, 0.0, 1.0 
 );
 
+//-----------------------------------------------------------------------------
+// camera relative
+//-----------------------------------------------------------------------------
+
+// Shared scene buffers retain world-space translations. Subtract the high
+// part of the origin before the low residual, and before adding local vertex
+// offsets. View matrices and interpolated positions then use camera-relative
+// world axes.
+
+vec3
+pl_relative_position(vec3 position, vec3 originHigh, vec3 originLow)
+{
+    precise vec3 relative = (position - originHigh) - originLow;
+    return relative;
+}
+
+mat4
+pl_relative_model(mat4 model, vec3 originHigh, vec3 originLow)
+{
+    model[3].xyz = pl_relative_position(model[3].xyz, originHigh, originLow);
+    return model;
+}
+
 #endif // MATH_GLSL

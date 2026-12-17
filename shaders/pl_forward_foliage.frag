@@ -27,7 +27,7 @@ layout(location = 0) out vec4 outColor;
 
 // output
 layout(location = 0) in plShaderOut {
-    vec3 tWorldPosition;
+    vec3 tRelativePosition;
     vec3 tViewPosition;
     vec2 tUV[2];
     vec4 tColor;
@@ -36,13 +36,13 @@ layout(location = 0) in plShaderOut {
     mat4 tModel; 
     flat uvec4 tSelectedProbes;
     flat uint uProbeSelection;
-    vec2 tWaterPosition; // undisplaced world XZ for wave normals
+    vec2 tWaterPosition; // undisplaced camera-relative XZ for wave normals
 } tShaderIn;
 
 #include "pl_math.glsl"
 #include "pl_lighting.glsl"
 #include "pl_fog.glsl"
-#include "pl_cloud_shadows.glsl"
+#include "pl_cloud_transport.glsl"
 #include "pl_contact_shadows.glsl"
 
 #include "pl_decals.glsl"
@@ -65,15 +65,15 @@ float IorToFresnel0(float transmittedIor, float incidentIor) {
 
 void main() 
 {
-    pl_shadow_surface(tShaderIn.tWorldPosition);
-    int iClusterBase = pl_cluster_base(tShaderIn.tWorldPosition, tObjectInfo.tData.uGlobalIndex);
+    pl_shadow_surface(tShaderIn.tRelativePosition);
+    int iClusterBase = pl_cluster_base(tShaderIn.tRelativePosition, tObjectInfo.tData.uGlobalIndex);
     int iPointCount = pl_cluster_count(iClusterBase, 0, tObjectInfo.tData.iPointLightCount);
     int iSpotCount = pl_cluster_count(iClusterBase, 1, tObjectInfo.tData.iSpotLightCount);
 
 
     plGpuMaterial material = tMaterialInfo.atMaterials[tObjectInfo.tData.iMaterialIndex];
     vec4 tBaseColor = getBaseColor(material.tBaseColorFactor, material.aiTextureUVSet[PL_TEXTURE_BASE_COLOR], tObjectInfo.tData.iMaterialIndex);
-    tBaseColor.rgb = pl_apply_decals(tBaseColor.rgb, tShaderIn.tWorldPosition, tShaderIn.tWorldNormal);
+    tBaseColor.rgb = pl_apply_decals(tBaseColor.rgb, tShaderIn.tRelativePosition, tShaderIn.tWorldNormal);
 
 
     if(tBaseColor.a <  material.fAlphaCutoff)
@@ -90,7 +90,7 @@ void main()
     vec3 t = tNormalInfo.t;
     // vec3 b = tNormalInfo.b;
 
-    vec3 vraw = tViewInfo.tData.tCameraPos.xyz - tShaderIn.tWorldPosition.xyz;
+    vec3 vraw = -tShaderIn.tRelativePosition.xyz;
     vec3 v = normalize(vraw);
 
     float NdotV = clampedDot(n, v);
@@ -143,18 +143,18 @@ void main()
         int iMips2 = tProbeData.atData[iClosestProbeIndex].iMips;
         if(bool(material.iMaterialFlags & PL_MATERIAL_SHADER_FLAG_ANISOTROPY))
         {
-            f_specular_metal = getIBLRadianceAnisotropy(n, v, materialInfo.perceptualRoughness, materialInfo.anisotropyStrength, materialInfo.anisotropicB, iMips2, tShaderIn.tWorldPosition.xyz, iClosestProbeIndex);
+            f_specular_metal = getIBLRadianceAnisotropy(n, v, materialInfo.perceptualRoughness, materialInfo.anisotropyStrength, materialInfo.anisotropicB, iMips2, tShaderIn.tRelativePosition.xyz, iClosestProbeIndex);
             f_specular_dielectric = f_specular_metal;
         }
         else
         {
-            f_specular_metal = getIBLRadianceGGX(n, v, materialInfo.perceptualRoughness, iMips2, tShaderIn.tWorldPosition.xyz, iClosestProbeIndex);
+            f_specular_metal = getIBLRadianceGGX(n, v, materialInfo.perceptualRoughness, iMips2, tShaderIn.tRelativePosition.xyz, iClosestProbeIndex);
             f_specular_dielectric = f_specular_metal;
         }
 
         // Weights sum to one (sky fills the remainder): blend the SH, then shade once.
         vec3 atSH[9];
-        pl_probe_blended_sh(tShaderIn.tWorldPosition.xyz, n, K, aiActiveProbes, atSH);
+        pl_probe_blended_sh(tShaderIn.tRelativePosition.xyz, n, K, aiActiveProbes, atSH);
         {
             f_diffuse = pl_sh_irradiance(atSH, n) * tBaseColor.rgb;
 
@@ -196,7 +196,7 @@ void main()
     vec3 contactViewPosition = vec3(0.0);
     if(bContactShadows)
     {
-        contactViewPosition = (tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * vec4(tShaderIn.tWorldPosition, 1.0)).xyz;
+        contactViewPosition = (tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * vec4(tShaderIn.tRelativePosition, 1.0)).xyz;
     }
 
     const bool bPunctual = bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_PUNCTUAL);
@@ -226,12 +226,12 @@ void main()
                 abiasMat[3][1] *= tGpuScene.tData.fFactor;
                 shadow = 0;
 
-                vec4 inViewPos = tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * vec4(tShaderIn.tWorldPosition.xyz, 1.0);
+                vec4 inViewPos = tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * vec4(tShaderIn.tRelativePosition.xyz, 1.0);
 
                 // Get cascade index for the current fragment's view position
                 float viewDepth = (inViewPos.z - tViewInfo.tData.fCameraNearZ) / tViewInfo.tData.fCameraRange;
 
-                vec4 tWorldPos2 = vec4(tShaderIn.tWorldPosition.xyz, 1.0);
+                vec4 tShadowPosition = vec4(tShaderIn.tRelativePosition.xyz, 1.0);
                 if(!bool(tObjectInfo.tData.iObjectShaderFlags & PL_OBJECT_SHADER_FLAG_PROBE))
                 {
                     for(int j = 0; j < iCascadeCount - 1; j++)
@@ -250,7 +250,7 @@ void main()
 
                 // if(cascadeIndex < 4)
                 {
-                    vec4 shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex]) * tWorldPos2;
+                    vec4 shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex]) * tShadowPosition;
                     plShadowReceiver shadowReceiver = pl_shadow_receiver((abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex]), shadowCoord, 1.0, tGpuScene.tData.fFactor);
                     // cascadeIndex = j;
                 
@@ -286,7 +286,7 @@ void main()
                         if(cascade_fade > 0)
                         {
 
-                            shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex + 1]) * tWorldPos2;
+                            shadowCoord = (abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex + 1]) * tShadowPosition;
                             shadowReceiver = pl_shadow_receiver((abiasMat * tViewInfo.tData.viewProjMat[cascadeIndex + 1]), shadowCoord, 1.0, tGpuScene.tData.fFactor);
                             float shadowfallback = filterPCF(
                                 shadowCoord,
@@ -323,7 +323,7 @@ void main()
                 vec3 intensity = tGpuScene.tData.fIntensity * tGpuScene.tData.tColor;
                 if(bShadows && tGpuScene.tData.iCastShadow > 0)
                 {
-                    intensity *= cloudSunTransmission(tShaderIn.tWorldPosition);
+                    intensity *= cloudSunTransmission(tShaderIn.tRelativePosition);
                 }
 
 
@@ -356,14 +356,14 @@ void main()
 
             float shadow = 1.0;
 
-            vec3 pointToLight = tLightData.tPosition - tShaderIn.tWorldPosition.xyz;
+            vec3 pointToLight = pl_relative_position(tLightData.tPosition, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz) - tShaderIn.tRelativePosition.xyz;
 
             if(bShadows && tLightData.iCastShadow > 0)
             {
                 plGpuPointLightShadow tShadowData = tPointShadowData.atData[tLightData.iShadowIndex];
 
                 vec3 result = sampleCube(-normalize(pointToLight));
-                vec4 shadowCoord = tShadowData.viewProjMat[int(result.z)] * vec4(tShaderIn.tWorldPosition.xyz, 1.0);
+                vec4 shadowCoord = tShadowData.viewProjMat[int(result.z)] * vec4(-pointToLight, 1.0);
                 plShadowReceiver shadowReceiver = pl_shadow_receiver(tShadowData.viewProjMat[int(result.z)], shadowCoord, 0.5 * tShadowData.fFactor, tShadowData.fFactor);
                 if(shadowCoord.w > 0.0 && shadowCoord.z >= 0.0 && shadowCoord.z <= shadowCoord.w)
                 {
@@ -439,13 +439,13 @@ void main()
 
             float shadow = 1.0;
 
-            vec3 pointToLight = tLightData.tPosition - tShaderIn.tWorldPosition.xyz;
+            vec3 pointToLight = pl_relative_position(tLightData.tPosition, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz) - tShaderIn.tRelativePosition.xyz;
 
             if(bShadows && tLightData.iCastShadow > 0)
             {
                 plGpuSpotLightShadow tShadowData = tSpotShadowData.atData[tLightData.iShadowIndex];
 
-                vec4 shadowCoord = tShadowData.viewProjMat * vec4(tShaderIn.tWorldPosition.xyz, 1.0);
+                vec4 shadowCoord = tShadowData.viewProjMat * vec4(-pointToLight, 1.0);
                 plShadowReceiver shadowReceiver = pl_shadow_receiver(tShadowData.viewProjMat, shadowCoord, 0.5 * tShadowData.fFactor, tShadowData.fFactor);
                 if(shadowCoord.w > 0.0 && shadowCoord.z >= 0.0 && shadowCoord.z <= shadowCoord.w)
                 {
@@ -531,14 +531,14 @@ void main()
                 abiasMat[3][1] *= tShadowData.fFactor;
                 shadow = 0;
 
-                vec4 inViewPos = tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * vec4(tShaderIn.tWorldPosition.xyz, 1.0);
+                vec4 inViewPos = tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * vec4(tShaderIn.tRelativePosition.xyz, 1.0);
 
                 // Get cascade index for the current fragment's view position
                 float viewDepth = (inViewPos.z - tViewInfo.tData.fCameraNearZ) / tViewInfo.tData.fCameraRange;
 
-                vec4 tWorldPos2 = vec4(tShaderIn.tWorldPosition.xyz, 1.0);
+                vec4 tShadowPosition = vec4(tShaderIn.tRelativePosition.xyz, 1.0);
 
-                vec4 shadowCoord = (abiasMat * tDirectionShadowData.atData[iShadowIndex].viewProjMat) * tWorldPos2;
+                vec4 shadowCoord = (abiasMat * tDirectionShadowData.atData[iShadowIndex].viewProjMat) * tShadowPosition;
                 plShadowReceiver shadowReceiver = pl_shadow_receiver((abiasMat * tDirectionShadowData.atData[iShadowIndex].viewProjMat), shadowCoord, 1.0, tDirectionShadowData.atData[iShadowIndex].fFactor);
             
                 if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_PCF_SHADOWS))
@@ -603,7 +603,7 @@ void main()
 
     if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_HEIGHT_FOG))
     {
-        outColor = fog(outColor, vraw, tViewInfo.tData.tCameraPos.y);
+        outColor = fog(outColor, vraw, tViewInfo.tData.tOrigin.tHigh.y);
     }
     else if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_LINEAR_FOG))
     {

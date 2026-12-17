@@ -142,9 +142,10 @@ typedef struct _plDrawI
     void (*cleanup)   (void); // usually called by backend "cleanup" func.
 
     // per frame
-    void (*new_frame)(void);
-    void (*submit_2d_drawlist)(plDrawList2D*, plCommandBuffer*, float fWidth, float fHeight, uint32_t sampleCount, const plRenderAttachmentInfo*);
-    void (*submit_3d_drawlist)(plDrawList3D*, plCommandBuffer*, float fWidth, float fHeight, const plMat4* ptMVP, plDrawFlags, uint32_t sampleCount, const plRenderAttachmentInfo*);
+    void (*new_frame)                  (void);
+    void (*submit_2d_drawlist)         (plDrawList2D*, plCommandBuffer*, float fWidth, float fHeight, uint32_t sampleCount, const plRenderAttachmentInfo*);
+    void (*submit_3d_drawlist)         (plDrawList3D*, plCommandBuffer*, float fWidth, float fHeight, const plMat4* ptMVP, plDrawFlags, uint32_t sampleCount, const plRenderAttachmentInfo*);
+    void (*submit_3d_drawlist_relative)(plDrawList3D*, plCommandBuffer*, float fWidth, float fHeight, const plMat4* ptMVP, plVec3d tOrigin, plDrawFlags, uint32_t sampleCount, const plRenderAttachmentInfo*); // subtract the origin before applying the translation-free view projection
 
     // misc.
     void (*use_nearest_sampler)(plDrawLayer2D*);

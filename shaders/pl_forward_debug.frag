@@ -32,7 +32,7 @@ layout(location = 0) out vec4 outColor;
 
 // output
 layout(location = 0) in plShaderOut {
-    vec3 tWorldPosition;
+    vec3 tRelativePosition;
     vec3 tViewPosition;
     vec2 tUV[2];
     vec4 tColor;
@@ -41,7 +41,7 @@ layout(location = 0) in plShaderOut {
     mat4 tModel; 
     flat uvec4 tSelectedProbes;
     flat uint uProbeSelection;
-    vec2 tWaterPosition; // undisplaced world XZ for wave normals
+    vec2 tWaterPosition; // undisplaced camera-relative XZ for wave normals
 } tShaderIn;
 
 #include "pl_math.glsl"
@@ -61,7 +61,7 @@ void main()
 
     plGpuMaterial material = tMaterialInfo.atMaterials[tObjectInfo.tData.iMaterialIndex];
     vec4 tBaseColor = getBaseColor(material.tBaseColorFactor, material.aiTextureUVSet[PL_TEXTURE_BASE_COLOR], tObjectInfo.tData.iMaterialIndex);
-    tBaseColor.rgb = pl_apply_decals(tBaseColor.rgb, tShaderIn.tWorldPosition, tShaderIn.tWorldNormal);
+    tBaseColor.rgb = pl_apply_decals(tBaseColor.rgb, tShaderIn.tRelativePosition, tShaderIn.tWorldNormal);
 
     if(material.eAlphaMode == PL_SHADER_ALPHA_MODE_OPAQUE)
     {
@@ -74,7 +74,7 @@ void main()
     vec3 n = tNormalInfo.n;
     vec3 t = tNormalInfo.t;
 
-    vec3 vraw = tViewInfo.tData.tCameraPos.xyz - tShaderIn.tWorldPosition.xyz;
+    vec3 vraw = -tShaderIn.tRelativePosition.xyz;
     vec3 v = normalize(vraw);
 
     MaterialInfo materialInfo;
@@ -356,5 +356,5 @@ void main()
     if(tShaderDebugMode == PL_SHADER_DEBUG_PROBE_SELECTION)
         outColor = vec4(pl_probe_debug_color(tShaderIn.uProbeSelection), 1.0);
     if(tShaderDebugMode == PL_SHADER_DEBUG_PROBE_VISIBILITY)
-        outColor = vec4(pl_probe_visibility_debug(tShaderIn.uProbeSelection, tShaderIn.tWorldPosition, n), 1.0);
+        outColor = vec4(pl_probe_visibility_debug(tShaderIn.uProbeSelection, tShaderIn.tRelativePosition, n), 1.0);
 }

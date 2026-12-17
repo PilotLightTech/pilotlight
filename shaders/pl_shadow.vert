@@ -4,6 +4,7 @@
 #extension GL_ARB_shader_viewport_layer_array : enable
 
 #include "pl_bg_scene.inc"
+#include "pl_math.glsl"
 
 //-----------------------------------------------------------------------------
 // [SECTION] bind group 1
@@ -11,7 +12,7 @@
 
 layout(set = 1, binding = 0) readonly buffer _plCameraInfo
 {
-    mat4 atCameraProjs[];
+    plGpuShadowCamera atCameras[];
 } tCameraInfo;
 
 layout(set = 1, binding = 1) readonly buffer _plInstanceInfo
@@ -72,18 +73,8 @@ void main()
         tShaderIn.tUV = inTexCoord1;
     }
 
-    // gl_Position = tCameraInfo.atCameraProjs[tObjectInfo.tData.iIndex + gl_InstanceIndex] * pos;
-    // gl_ViewportIndex = gl_InstanceIndex;
-
-    gl_Position = tCameraInfo.atCameraProjs[tObjectInfo.tData.iIndex + uViewportIndex] * tTransformBuffer.atTransform[uTransformIndex].tTransform * inPosition;
+    plGpuShadowCamera camera = tCameraInfo.atCameras[tObjectInfo.tData.iIndex + uViewportIndex];
+    mat4 model = pl_relative_model(tTransformBuffer.atTransform[uTransformIndex].tTransform, camera.tOrigin.tHigh.xyz, camera.tOrigin.tLow.xyz);
+    gl_Position = camera.tViewProjection * (model * inPosition);
     gl_ViewportIndex = uViewportIndex;
-
-    // if(tCameraInfo.atCameraProjs[tObjectInfo.tData.iIndex + uViewportIndex][3][3] == 1.0) // orthographic
-    // {
-    //     // gl_Position.z = 1.0 - gl_Position.z;
-    //     if(gl_Position.z > 1.0)
-    //     {
-    //         gl_Position.z = 0.0;
-    //     }
-    // }
 }

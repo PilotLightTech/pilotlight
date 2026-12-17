@@ -2,7 +2,94 @@
 #define PL_CLOUD_TRANSPORT_GLSL
 
 #include "pl_math.glsl"
-#include "pl_cloud_shadows.glsl"
+#include "pl_cloud_math.glsl"
+
+// Only world-anchored effects need the origin again. Scale into atmosphere
+// units before adding the receiver offset.
+vec3
+pl_atmosphere_position(vec3 relative, float scale)
+{
+    return tViewInfo.tData.tOrigin.tHigh.xyz * scale + (relative + tViewInfo.tData.tOrigin.tLow.xyz) * scale;
+}
+
+// Attenuate direct celestial light. Trace from the receiver rather than projecting
+// a camera-centered mask, so terrain, meshes and foliage share world-fixed shadows.
+float cloudLightTransmissionTrace(vec3 relativePosition, vec3 sun)
+{
+    vec4 layer = tGpuScene.tData.tCloudLayer;
+    if(layer.x <= 0.0 || layer.w <= 0.0) return 1.0;
+    float directionLength = length(sun);
+    if(directionLength < 1e-6) return 1.0;
+    sun /= directionLength;
+    float radius = tGpuScene.tData.planetRadius;
+    vec3 origin = pl_atmosphere_position(relativePosition, max(tGpuScene.tData.fAtmosphereConversion, 1e-7)) + vec3(0.0, radius, 0.0);
+    // No artificial camera-distance cutoff: a high layer still shadows ground.
+    float maxDistance = 2.0 * (radius + layer.y + layer.z);
+    vec2 planet = cloudSphere(origin, sun, radius);
+    if(cloudForwardHit(planet)) maxDistance = min(maxDistance, planet.x);
+    vec2 ranges[2];
+    if(!cloudShellIntervals(origin, sun, radius + layer.y, radius + layer.y + layer.z, maxDistance, ranges))
+        return 1.0;
+    float opticalDepth = 0.0;
+    for(int interval = 0; interval < 2; interval++)
+    {
+        float distance2 = ranges[interval].y - ranges[interval].x;
+        if(distance2 <= 0.0)
+            continue;
+        // Do not spend samples on the empty distance from the ground to the
+        // cloud base. Grazing sun rays use extra samples through the layer.
+        float steps = cloudSampleCount(16.0, distance2, tGpuScene.tData.tCloudNoise.x, 64.0);
+        for(int i = 0; i < 64; i++)
+        {
+            if(float(i) >= steps) break;
+            float a = float(i) / steps * distance2;
+            float b = min(float(i + 1) / steps, 1.0) * distance2;
+            float ds = b - a;
+            vec3 p = origin + sun * (ranges[interval].x + (a + b) * 0.5);
+            // Exactly the visible density, including erosion and wind.
+            opticalDepth += cloudDensity(p, true) * layer.w * ds;
+            if(opticalDepth >= 8.0)
+                return exp(-8.0);
+        }
+    }
+    return exp(-opticalDepth);
+}
+
+// Returns negative outside the cached footprint. Atmosphere-space coordinates
+// retain world altitude (the planet-radius offset is not part of the transform).
+float
+cloudCachedOpticalDepth(vec3 position)
+{
+    if(tGpuScene.tData.tCloudShadowCenter.w < 0.0) return -1.0;
+    vec3 delta = position - tGpuScene.tData.tCloudShadowCenter.xyz;
+    vec2 uv = vec2(dot(delta, tGpuScene.tData.tCloudShadowRight.xyz) / tGpuScene.tData.tCloudShadowRight.w, dot(delta, tGpuScene.tData.tCloudShadowUp.xyz) / tGpuScene.tData.tCloudShadowUp.w) * 0.5 + 0.5;
+    if(any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+        return -1.0;
+    int index = int(tGpuScene.tData.tCloudShadowCenter.w);
+    ivec2 size = textureSize(sampler2D(at2DTextures[nonuniformEXT(index)], tSamplerLinearClamp), 0);
+    float slices = float(size.y / size.x);
+    uv = clamp(uv, vec2(0.5 / float(size.x)), vec2(1.0 - 0.5 / float(size.x)));
+    float depth = (dot(delta, tGpuScene.tData.tCloudShadowForward.xyz) / tGpuScene.tData.tCloudShadowForward.w * 0.5 + 0.5) * slices;
+    if(depth <= 0.0)
+        return 0.0;
+    depth = min(depth, slices);
+    float boundary = floor(depth);
+    float lower = clamp(boundary - 1.0, 0.0, slices - 1.0);
+    float upper = min(boundary, slices - 1.0);
+    float a = boundary < 1.0 ? 0.0 : textureLod(sampler2D(at2DTextures[nonuniformEXT(index)], tSamplerLinearClamp), vec2(uv.x, cloudAtlasSliceY(uv.y, lower, slices, float(size.x))), 0.0).r;
+    float b = textureLod(sampler2D(at2DTextures[nonuniformEXT(index)], tSamplerLinearClamp), vec2(uv.x, cloudAtlasSliceY(uv.y, upper, slices, float(size.x))), 0.0).r;
+    return cloudInterpolateOpticalDepth(depth, a, b);
+}
+
+float
+cloudSunTransmission(vec3 relativePosition)
+{
+    if(tGpuScene.tData.tCloudLayer.x <= 0.0 || tGpuScene.tData.tCloudLayer.w <= 0.0)
+        return 1.0;
+    float depth = cloudCachedOpticalDepth(pl_atmosphere_position(relativePosition, max(tGpuScene.tData.fAtmosphereConversion, 1e-7)));
+    // Distant probes/receivers retain correct shadows outside the main-view cache.
+    return depth >= 0.0 ? exp(-depth) : cloudLightTransmissionTrace(relativePosition, -tGpuScene.tData.tDirection);
+}
 
 float
 cloudPhase(float mu, float g)
@@ -34,14 +121,14 @@ cloudLightDepth(vec3 p, vec3 sun, bool useCache)
 // Radiance and transmittance from the camera to an endpoint. Distance is
 // in atmosphere units; shared by the background and transparent surface passes.
 vec4
-cloudIntegrateTransport(vec3 worldOrigin, vec3 ray, float maxDistance, float sampleOffset, out float cloudDistance)
+cloudIntegrateTransport(vec3 relativeOrigin, vec3 ray, float maxDistance, float sampleOffset, out float cloudDistance)
 {
     cloudDistance = 0.0;
     if(tGpuScene.tData.tCloudLayer.x <= 0.0 || tGpuScene.tData.tCloudLayer.w <= 0.0 || maxDistance <= 0.0)
         return vec4(0.0, 0.0, 0.0, 1.0);
     float scale = max(tGpuScene.tData.fAtmosphereConversion, 1e-7);
     float radius = tGpuScene.tData.planetRadius;
-    vec3 origin = worldOrigin * scale + vec3(0.0, radius, 0.0);
+    vec3 origin = pl_atmosphere_position(relativeOrigin, scale) + vec3(0.0, radius, 0.0);
     maxDistance = min(maxDistance, 80.0);
     vec2 planet = cloudSphere(origin, ray, radius);
     if(length(origin) <= radius + 0.0001 && dot(origin, ray) < 0.0)
@@ -125,32 +212,32 @@ cloudIntegrateTransport(vec3 worldOrigin, vec3 ray, float maxDistance, float sam
 }
 
 vec4
-cloudIntegrateTransport(vec3 worldOrigin, vec3 ray, float maxDistance)
+cloudIntegrateTransport(vec3 relativeOrigin, vec3 ray, float maxDistance)
 {
     float unusedDistance;
-    return cloudIntegrateTransport(worldOrigin, ray, maxDistance, 0.5, unusedDistance);
+    return cloudIntegrateTransport(relativeOrigin, ray, maxDistance, 0.5, unusedDistance);
 }
 
 vec4
-cloudSurfaceTransport(vec3 worldPosition, uint cameraIndex)
+cloudSurfaceTransport(vec3 relativePosition, uint cameraIndex)
 {
     if(tGpuScene.tData.tCloudLayer.x <= 0.0 || tGpuScene.tData.tCloudLayer.w <= 0.0)
         return vec4(0.0, 0.0, 0.0, 1.0);
     mat4 view = tViewInfo.tData.tCameraView[cameraIndex];
     mat4 invView = tViewInfo.tData.tCameraViewInv[cameraIndex];
-    vec3 worldOrigin = tViewInfo.tData.tCameraPos.xyz;
+    vec3 relativeOrigin = vec3(0.0);
     if(abs(tViewInfo.tData.tCameraProjection[cameraIndex][3][3]) >= 0.5)
     {
         // Orthographic rays start on the near plane, not at the camera center.
-        vec3 viewPosition = (view * vec4(worldPosition, 1.0)).xyz;
+        vec3 viewPosition = (view * vec4(relativePosition, 1.0)).xyz;
         vec4 nearH = tViewInfo.tData.tCameraProjectionInv[cameraIndex] * vec4(0.0, 0.0, 1.0, 1.0);
-        worldOrigin = (invView * vec4(viewPosition.xy, nearH.z / nearH.w, 1.0)).xyz;
+        relativeOrigin = (invView * vec4(viewPosition.xy, nearH.z / nearH.w, 1.0)).xyz;
     }
-    vec3 delta = worldPosition - worldOrigin;
+    vec3 delta = relativePosition - relativeOrigin;
     float distanceToSurface = length(delta);
     if(distanceToSurface <= 1e-6)
         return vec4(0.0, 0.0, 0.0, 1.0);
-    return cloudIntegrateTransport(worldOrigin, delta / distanceToSurface,
+    return cloudIntegrateTransport(relativeOrigin, delta / distanceToSurface,
         distanceToSurface * max(tGpuScene.tData.fAtmosphereConversion, 1e-7));
 }
 #endif

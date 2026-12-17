@@ -22,7 +22,7 @@ layout(set = 3, binding = 0) uniform PL_DYNAMIC_DATA {
 //-----------------------------------------------------------------------------
 
 // layout(location = 0) in struct plShaderOut {
-//     vec3 tWorldPosition;
+//     vec3 tRelativePosition;
 // } tShaderIn;
 
 //-----------------------------------------------------------------------------
@@ -47,7 +47,7 @@ vec3 get_perspective_sky_dir(vec2 uv)
 
     vec3 viewDir = normalize(viewPos.xyz);
 
-    return normalize((tViewInfo.tData.tInvViewMatNoTranslation[tObjectInfo.tData.uGlobalIndex] * vec4(viewDir, 0.0)).xyz);
+    return normalize((tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * vec4(viewDir, 0.0)).xyz);
 }
 
 vec3 get_ortho_sky_dir_fake(vec2 uv)
@@ -67,7 +67,7 @@ vec3 get_ortho_sky_dir_fake(vec2 uv)
         1.0
     ));
 
-    return normalize((tViewInfo.tData.tInvViewMatNoTranslation[tObjectInfo.tData.uGlobalIndex] * vec4(viewDir, 0.0)).xyz);
+    return normalize((tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * vec4(viewDir, 0.0)).xyz);
 }
 
 //-----------------------------------------------------------------------------
@@ -77,7 +77,7 @@ vec3 get_ortho_sky_dir_fake(vec2 uv)
 // void
 // main() 
 // {
-//     vec3 tVectorOut = normalize(tShaderIn.tWorldPosition);
+//     vec3 tVectorOut = normalize(tShaderIn.tRelativePosition);
 //     outColor = vec4(texture(samplerCube(samplerCubeMap, tSamplerLinearRepeat), tVectorOut).rgb, 1.0);
     
 //     if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_HEIGHT_FOG) || bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_LINEAR_FOG))
@@ -110,7 +110,7 @@ void main()
         outColor = fog(
             outColor,
             fogDir * tGpuScene.tData.fFogCutOffDistance * 0.75,
-            tViewInfo.tData.tCameraPos.y
+            tViewInfo.tData.tOrigin.tHigh.y
         );
     }
 }

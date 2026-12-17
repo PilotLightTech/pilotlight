@@ -23,6 +23,7 @@ Index of this file:
 
 #include "pl_bg_scene.inc"
 #include "pl_bg_view.inc"
+#include "pl_math.glsl"
 
 //-----------------------------------------------------------------------------
 // [SECTION] dynamic bind group
@@ -56,7 +57,7 @@ void main()
         tLight.fRange, 0.0, 0.0, 0.0,
         0.0, tLight.fRange, 0.0, 0.0,
         0.0, 0.0, tLight.fRange, 0.0,
-        tLight.tPosition.x, tLight.tPosition.y, tLight.tPosition.z, 1.0);
+        pl_relative_position(tLight.tPosition, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz), 1.0);
     
     vec4 pos = tTransform * inPosition;
     gl_Position = tViewInfo.tData.tCameraViewProjection[tObjectInfo.tData.uGlobalIndex] * pos;

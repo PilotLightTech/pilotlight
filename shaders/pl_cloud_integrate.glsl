@@ -47,14 +47,14 @@ void main()
     // Perspective and orthographic cameras both reconstruct from their matrices.
     bool perspective = abs(tViewInfo.tData.tCameraProjection[tObjectInfo.uCameraIndex][3][3]) < 0.5;
     vec3 ray = normalize(mat3(invView) * (perspective ? nearView : vec3(0,0,1)));
-    vec3 worldOrigin = perspective ? tViewInfo.tData.tCameraPos.xyz : (invView * vec4(nearView, 1.0)).xyz;
+    vec3 relativeOrigin = perspective ? vec3(0.0) : (invView * vec4(nearView, 1.0)).xyz;
     float maxDistance = 80.0;
     float depth = texelFetch(sampler2D(tDepthImage, tSamplerNearestClamp), sourcePixel, 0).r;
     if(depth > 0.0)
     {
         vec4 viewH = invProjection * vec4(uv * 2.0 - 1.0, depth, 1.0);
-        vec3 world = (invView * vec4(viewH.xyz / viewH.w, 1.0)).xyz;
-        maxDistance = min(maxDistance, max(dot(world - worldOrigin, ray) * scale, 0.0));
+        vec3 relativePoint = (invView * vec4(viewH.xyz / viewH.w, 1.0)).xyz;
+        maxDistance = min(maxDistance, max(dot(relativePoint - relativeOrigin, ray) * scale, 0.0));
     }
 #ifdef PL_CLOUD_LOW_RES
     float sampleOffset = 0.5;
@@ -63,12 +63,12 @@ void main()
         sampleOffset = 0.15 + 0.7 * fract(cloudHash(vec3(pixel, 0.0)) + tObjectInfo.fTemporalPhase);
     }
     float cloudDistance;
-    vec4 transport = cloudIntegrateTransport(worldOrigin, ray, maxDistance, sampleOffset, cloudDistance);
+    vec4 transport = cloudIntegrateTransport(relativeOrigin, ray, maxDistance, sampleOffset, cloudDistance);
     // Negative distances prohibit history at geometry, including moving silhouettes.
     imageStore(tCloudDistance, pixel, vec4(depth > 0.0 ? -1.0 : cloudDistance, depth, 0.0, 0.0));
     imageStore(tColorImage, pixel, transport);
 #else
-    vec4 transport = cloudIntegrateTransport(worldOrigin, ray, maxDistance);
+    vec4 transport = cloudIntegrateTransport(relativeOrigin, ray, maxDistance);
     vec4 background = imageLoad(tColorImage, pixel);
     imageStore(tColorImage, pixel, vec4(transport.rgb + background.rgb * transport.a, background.a));
 #endif

@@ -2,19 +2,20 @@
 #define PL_DEFERRED_PUNCTUAL_GLSL
 
 #include "pl_contact_shadows.glsl"
+#include "pl_math.glsl"
 
 // Shared BRDF and shadow sampling for volume and clustered passes.
 
 vec3
-pl_deferred_point(int lightIndex, vec3 worldPosition, vec3 n, vec3 v, MaterialInfo materialInfo, bool bShadows)
+pl_deferred_point(int lightIndex, vec3 relativePosition, vec3 n, vec3 v, MaterialInfo materialInfo, bool bShadows)
 {
-    vec4 tWorldPosition = vec4(worldPosition, 1.0);
+    vec4 tRelativePosition = vec4(relativePosition, 1.0);
     vec3 color = vec3(0.0);
     {
         plGpuPointLight tLightData = tPointLightInfo.atData[lightIndex];
         float shadow = 1.0;
 
-        vec3 pointToLight = tLightData.tPosition - tWorldPosition.xyz;
+        vec3 pointToLight = pl_relative_position(tLightData.tPosition, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz) - tRelativePosition.xyz;
         vec3 l = normalize(pointToLight);
         float NdotL = clampedDot(n, l);
         float NdotV = clampedDot(n, v);
@@ -27,7 +28,7 @@ pl_deferred_point(int lightIndex, vec3 worldPosition, vec3 n, vec3 v, MaterialIn
         {
             vec3 result = sampleCube(-normalize(pointToLight));
             plGpuPointLightShadow tShadowData = tPointShadowData.atData[tLightData.iShadowIndex];
-            vec4 shadowCoord = tShadowData.viewProjMat[int(result.z)] * vec4(tWorldPosition.xyz, 1.0);
+            vec4 shadowCoord = tShadowData.viewProjMat[int(result.z)] * vec4(-pointToLight, 1.0);
             plShadowReceiver shadowReceiver = pl_shadow_receiver(tShadowData.viewProjMat[int(result.z)], shadowCoord, 0.5 * tShadowData.fFactor, tShadowData.fFactor);
             if(shadowCoord.w > 0.0 && shadowCoord.z >= 0.0 && shadowCoord.z <= shadowCoord.w)
             {
@@ -58,7 +59,7 @@ pl_deferred_point(int lightIndex, vec3 worldPosition, vec3 n, vec3 v, MaterialIn
 
         if(bShadows && tLightData.iContactShadow != 0 && tLightData.iCastShadow > 0 && shadow > 0.0)
         {
-            vec3 viewPosition = (tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * tWorldPosition).xyz;
+            vec3 viewPosition = (tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * tRelativePosition).xyz;
             shadow *= pl_contact_shadow(viewPosition, n, pointToLight, length(pointToLight));
         }
 
@@ -95,15 +96,15 @@ pl_deferred_point(int lightIndex, vec3 worldPosition, vec3 n, vec3 v, MaterialIn
 }
 
 vec3
-pl_deferred_spot(int lightIndex, vec3 worldPosition, vec3 n, vec3 v, MaterialInfo materialInfo, bool bShadows)
+pl_deferred_spot(int lightIndex, vec3 relativePosition, vec3 n, vec3 v, MaterialInfo materialInfo, bool bShadows)
 {
-    vec4 tWorldPosition = vec4(worldPosition, 1.0);
+    vec4 tRelativePosition = vec4(relativePosition, 1.0);
     vec3 color = vec3(0.0);
     {
         plGpuSpotLight tLightData = tSpotLightInfo.atData[lightIndex];
         float shadow = 1.0;
 
-        vec3 pointToLight = tLightData.tPosition - tWorldPosition.xyz;
+        vec3 pointToLight = pl_relative_position(tLightData.tPosition, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz) - tRelativePosition.xyz;
         vec3 l = normalize(pointToLight);
         float NdotL = clampedDot(n, l);
         float NdotV = clampedDot(n, v);
@@ -115,7 +116,7 @@ pl_deferred_spot(int lightIndex, vec3 worldPosition, vec3 n, vec3 v, MaterialInf
         if(bShadows && tLightData.iCastShadow > 0)
         {
             plGpuSpotLightShadow tShadowData = tSpotShadowData.atData[tLightData.iShadowIndex];
-            vec4 shadowCoord = tShadowData.viewProjMat * vec4(tWorldPosition.xyz, 1.0);
+            vec4 shadowCoord = tShadowData.viewProjMat * vec4(-pointToLight, 1.0);
             plShadowReceiver shadowReceiver = pl_shadow_receiver(tShadowData.viewProjMat, shadowCoord, 0.5 * tShadowData.fFactor, tShadowData.fFactor);
             if(shadowCoord.w > 0.0 && shadowCoord.z >= 0.0 && shadowCoord.z <= shadowCoord.w)
             {
@@ -138,7 +139,7 @@ pl_deferred_spot(int lightIndex, vec3 worldPosition, vec3 n, vec3 v, MaterialInf
 
         if(bShadows && tLightData.iContactShadow != 0 && tLightData.iCastShadow > 0 && shadow > 0.0)
         {
-            vec3 viewPosition = (tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * tWorldPosition).xyz;
+            vec3 viewPosition = (tViewInfo.tData.tCameraView[tObjectInfo.tData.uGlobalIndex] * tRelativePosition).xyz;
             shadow *= pl_contact_shadow(viewPosition, n, pointToLight, length(pointToLight));
         }
 

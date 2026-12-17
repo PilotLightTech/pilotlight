@@ -3,24 +3,12 @@
 
 #include "pl_shader_interop_terrain.h"
 #include "pl_bg_scene.inc"
+#include "pl_math.glsl"
 
 layout(set = 1, binding = 0) readonly buffer _plGlobalInfo
 {
     plGpuViewData tData;
 } tViewInfo;
-
-vec3
-Decode( vec2 f )
-{
-    f = f * 2.0 - 1.0;
- 
-    // https://twitter.com/Stubbesaurus/status/937994790553227264
-    vec3 n = vec3( f.x, f.y, 1.0 - abs( f.x ) - abs( f.y ) );
-    float t = max( -n.z, 0.0 );
-    n.x += n.x >= 0.0 ? -t : t;
-    n.y += n.y >= 0.0 ? -t : t;
-    return normalize( n );
-}
 
 // input
 layout(location = 0) in vec3 inPos;
@@ -30,7 +18,7 @@ layout(location = 2) in vec2 inUV;
 // output
 layout(location = 0) out struct plShaderOut {
     vec4 tColor;
-    vec3 tWorldPosition;
+    vec3 tRelativePosition;
     vec3 tWorldNormal;
     vec2 tUV[2];
     mat3 tTBN;
@@ -43,9 +31,10 @@ layout(set = 3, binding = 0) uniform PL_DYNAMIC_DATA
 
 void main() 
 {
-    gl_Position = tViewInfo.tData.tCameraViewProjection[tDynamicData.tData.uGlobalIndex] * vec4(inPos, 1.0);
+    vec3 relative = pl_relative_position(inPos, tViewInfo.tData.tOrigin.tHigh.xyz, tViewInfo.tData.tOrigin.tLow.xyz);
+    gl_Position = tViewInfo.tData.tCameraViewProjection[tDynamicData.tData.uGlobalIndex] * vec4(relative, 1.0);
 
-    tShaderOut.tWorldPosition = inPos;
+    tShaderOut.tRelativePosition = relative;
     tShaderOut.tWorldNormal = Decode(inNormal);
     float fUVFactor = float(1 << tDynamicData.tData.iLevel);
     vec2 tUVFactor = vec2(fUVFactor, fUVFactor);

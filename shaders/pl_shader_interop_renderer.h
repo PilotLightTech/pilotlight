@@ -280,10 +280,13 @@ PL_END_STRUCT(plGpuDynForwardData)
 //-----------------------------------------------------------------------------
 
 PL_BEGIN_STRUCT(plGpuDecal)
-    mat4 tWorldToDecal;
+
+    mat4 tDecalFrame; // inverse linear transform, world-space center in column 3
     // ~~~~~~~~~~~~~~~~64 bytes (offset 0)~~~~~~~~~~~~~~~~
+
     vec4 tNormalOpacity; // projector outward normal and opacity
     // ~~~~~~~~~~~~~~~~16 bytes (offset 64)~~~~~~~~~~~~~~~~
+    
     int iMaterialIndex;
     int iSortOrder;
     float fNormalCutoff;
@@ -357,7 +360,6 @@ PL_BEGIN_STRUCT(plGpuSceneData)
 
     // vec4 tSunColorRadius; // now "tColor" & "fSunRadius"
     // vec4 tSunDirection; // now "tDirection"
-    // vec4 tCameraPos; // now in view data as "tCameraPos"
 
     // x = maximum aerial distance in atmosphere units
     // y = depth exponent
@@ -404,7 +406,6 @@ PL_BEGIN_STRUCT(plGpuSceneData)
     // ~~~~~~~~~~~~~~~~16 bytes (offset 6560)~~~~~~~~~~~~~~~~
 
     // mat4 tCameraProjectionInv; // camera
-    // mat4 tInvViewMatNoTranslation; // camera
     // mat4 tShadowViewProj; // shadow camera
     // mat4 tCameraViewInv; // camera
 
@@ -414,6 +415,12 @@ PL_END_STRUCT(plGpuSceneData)
 //-----------------------------------------------------------------------------
 // [SECTION] view
 //-----------------------------------------------------------------------------
+
+// Camera position split into a float high part and the residual low part.
+PL_BEGIN_STRUCT(plGpuOrigin)
+    vec4 tHigh;
+    vec4 tLow;
+PL_END_STRUCT(plGpuOrigin)
 
 PL_BEGIN_STRUCT(plGpuViewData)
 
@@ -448,28 +455,25 @@ PL_BEGIN_STRUCT(plGpuViewData)
     vec4 tCloudTransportCache; // xy: bindless resolved transport/depth (-1 unavailable), zw: reserved
     // ~~~~~~~~~~~~~~~~16 bytes (offset 336)~~~~~~~~~~~~~~~~
 
-    vec4 tCameraPos; // viewing camera
-    // ~~~~~~~~~~~~~~~~16 bytes (offset 352)~~~~~~~~~~~~~~~~
+    plGpuOrigin tOrigin;
+    // ~~~~~~~~~~~~~~~~32 bytes (offset 352)~~~~~~~~~~~~~~~~
 
     mat4 tCameraView[6]; // viewing camera (6 for probes)
-    // ~~~~~~~~~~~~~~~~384 bytes (offset 368)~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~384 bytes (offset 384)~~~~~~~~~~~~~~~~
 
     mat4 tCameraViewInv[6]; // viewing camera (6 for probes)
-    // ~~~~~~~~~~~~~~~~384 bytes (offset 752)~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~384 bytes (offset 768)~~~~~~~~~~~~~~~~
 
     mat4 tCameraProjection[6]; // viewing camera (6 for probes)
-    // ~~~~~~~~~~~~~~~~384 bytes (offset 1136)~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~384 bytes (offset 1152)~~~~~~~~~~~~~~~~
 
     mat4 tCameraProjectionInv[6]; // viewing camera (6 for probes)
-    // ~~~~~~~~~~~~~~~~384 bytes (offset 1520)~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~384 bytes (offset 1536)~~~~~~~~~~~~~~~~
 
     mat4 tCameraViewProjection[6]; // viewing camera (6 for probes)
-    // ~~~~~~~~~~~~~~~~384 bytes (offset 1904)~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~384 bytes (offset 1920)~~~~~~~~~~~~~~~~
 
-    mat4 tInvViewMatNoTranslation[6]; // viewing camera (6 for probes)
-    // ~~~~~~~~~~~~~~~~384 bytes (offset 2288)~~~~~~~~~~~~~~~~
-
-    // ~~~~~~~~~~~~~~~~2672 bytes total~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~2304 bytes total~~~~~~~~~~~~~~~~
 PL_END_STRUCT(plGpuViewData)
 
 //-----------------------------------------------------------------------------
@@ -515,9 +519,9 @@ PL_BEGIN_STRUCT(plGpuDynGrid)
     // ~~~~~~~~~~~~~~~~16 bytes (offset 0)~~~~~~~~~~~~~~~~
 
     float fGridMinPixelsBetweenCells;
-    int   _iUnused0;
-    int   _iUnused1;
-    int   _iUnused2;
+    float fCameraYPos;
+    float fCameraXLow;
+    float fCameraZLow;
     // ~~~~~~~~~~~~~~~~16 bytes (offset 16)~~~~~~~~~~~~~~~~
 
     vec4 tViewDirection;
@@ -643,6 +647,14 @@ PL_END_STRUCT(plGpuDynFilterSpec)
 // [SECTION] shadows
 //-----------------------------------------------------------------------------
 
+// Directional maps use the receiving view's origin. Shared point and spot
+// maps use the light as the origin.
+PL_BEGIN_STRUCT(plGpuShadowCamera)
+    mat4 tViewProjection;
+    plGpuOrigin tOrigin;
+    // ~~~~~~~~~~~~~~~~96 bytes total~~~~~~~~~~~~~~~~
+PL_END_STRUCT(plGpuShadowCamera)
+
 PL_BEGIN_STRUCT(plGpuDynShadow)
 
     int iIndex;
@@ -687,10 +699,7 @@ PL_BEGIN_STRUCT(plGpuDynSkybox)
     uint _auUnused2;
     // ~~~~~~~~~~~~~~~~16 bytes (offset 0)~~~~~~~~~~~~~~~~
 
-    mat4 tModel;
-    // ~~~~~~~~~~~~~~~~64 bytes (offset 16)~~~~~~~~~~~~~~~~
-
-    // ~~~~~~~~~~~~~~~~80 bytes total~~~~~~~~~~~~~~~~
+    // ~~~~~~~~~~~~~~~~16 bytes total~~~~~~~~~~~~~~~~
 PL_END_STRUCT(plGpuDynSkybox)
 
 //-----------------------------------------------------------------------------
@@ -1013,7 +1022,7 @@ PL_END_STRUCT(plGpuMaterial)
 PL_BEGIN_STRUCT(plCloudTemporalData)
     mat4 tPreviousViewProjection;
     // ~~~~~~~~~~~~~~~~64 bytes (offset 0)~~~~~~~~~~~~~~~~
-    vec4 tPreviousCamera;
+    vec4 tCameraDelta; // current origin relative to previous origin
     // ~~~~~~~~~~~~~~~~16 bytes (offset 64)~~~~~~~~~~~~~~~~
     vec4 tParams; // history weight (zero invalidates), delta time, reserved, reserved
     // ~~~~~~~~~~~~~~~~16 bytes (offset 80)~~~~~~~~~~~~~~~~

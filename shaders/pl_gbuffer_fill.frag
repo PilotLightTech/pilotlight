@@ -23,6 +23,7 @@ Index of this file:
 //-----------------------------------------------------------------------------
 
 #include "pl_bg_scene.inc"
+#define PL_GBUFFER_VIEW
 #include "pl_bg_view.inc"
 
 //-----------------------------------------------------------------------------
@@ -45,14 +46,14 @@ layout(location = 3) out vec4 outAOMetalnessRoughness;
 
 // output
 layout(location = 0) in plShaderOut {
-    vec3 tWorldPosition;
+    vec3 tRelativePosition;
     vec4 tViewPosition;
     vec2 tUV[2];
     vec4 tColor;
     vec3 tWorldNormal;
     mat3 tTBN;
     flat uint uProbeSelection;
-    vec2 tWaterPosition; // undisplaced world XZ for wave normals
+    vec2 tWaterPosition; // undisplaced camera-relative XZ for wave normals
 } tShaderIn;
 
 #include "pl_math.glsl"
@@ -70,7 +71,7 @@ void main()
     
     plGpuMaterial material = tMaterialInfo.atMaterials[tObjectInfo.tData.iMaterialIndex];
     vec4 tBaseColor = getBaseColor(material.tBaseColorFactor, material.aiTextureUVSet[PL_TEXTURE_BASE_COLOR], tObjectInfo.tData.iMaterialIndex);
-    tBaseColor.rgb = pl_apply_decals(tBaseColor.rgb, tShaderIn.tWorldPosition, tShaderIn.tWorldNormal);
+    tBaseColor.rgb = pl_apply_decals(tBaseColor.rgb, tShaderIn.tRelativePosition, tShaderIn.tWorldNormal);
 
     if(material.eAlphaMode == PL_SHADER_ALPHA_MODE_OPAQUE)
     {

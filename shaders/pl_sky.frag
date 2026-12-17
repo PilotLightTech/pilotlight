@@ -72,7 +72,7 @@ getPerspectiveSkyDirection(vec2 uv)
         1.0
     ));
 
-    return normalize(mat3(tViewInfo.tData.tInvViewMatNoTranslation[tObjectInfo.uCameraIndex]) * viewDirection);
+    return normalize(mat3(tViewInfo.tData.tCameraViewInv[tObjectInfo.uCameraIndex]) * viewDirection);
 }
 
 //-----------------------------------------------------------------------------
@@ -186,7 +186,7 @@ void main()
     float atmosphereHeight = tGpuScene.tData.atmosphereHeight;
     float worldToAtmosphereScale = tGpuScene.tData.fAtmosphereConversion;
 
-    float cameraAltitude = max(tViewInfo.tData.tCameraPos.y * worldToAtmosphereScale, 0.0);
+    float cameraAltitude = max(tViewInfo.tData.tOrigin.tHigh.y * worldToAtmosphereScale, 0.0);
 
     // Match the sky-view LUT origin and avoid a zero-distance planet hit
     // when the camera is exactly at sea level.

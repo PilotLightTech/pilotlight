@@ -64,7 +64,7 @@ void main()
     vec4 tViewPosition = tViewInfo.tData.tCameraProjectionInv[tObjectInfo.tData.uGlobalIndex] * vec4(clipSpace, 1.0); // homo location
     tViewPosition.xyz = tViewPosition.xyz / tViewPosition.w;
     tViewPosition.w = 1.0;
-    vec4 tWorldPosition = tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * tViewPosition;
+    vec4 tRelativePosition = tViewInfo.tData.tCameraViewInv[tObjectInfo.tData.uGlobalIndex] * tViewPosition;
     
 
     MaterialInfo materialInfo;
@@ -86,7 +86,7 @@ void main()
     materialInfo.alphaRoughness = materialInfo.perceptualRoughness * materialInfo.perceptualRoughness;
     
     // LIGHTING
-    vec3 v = normalize(tViewInfo.tData.tCameraPos.xyz - tWorldPosition.xyz);
+    vec3 v = normalize(-tRelativePosition.xyz);
 
     float fBaseColorAlpha = 0.0;
     {
@@ -105,13 +105,13 @@ void main()
 
         int iClosestProbeIndex = probes.iReflectionProbe;
 
-        vec3 f_specular_metal = getIBLRadianceGGX(n, v, materialInfo.perceptualRoughness, tProbeData.atData[iClosestProbeIndex].iMips, tWorldPosition.xyz, iClosestProbeIndex);
+        vec3 f_specular_metal = getIBLRadianceGGX(n, v, materialInfo.perceptualRoughness, tProbeData.atData[iClosestProbeIndex].iMips, tRelativePosition.xyz, iClosestProbeIndex);
 
         // The diffuse sources' weights sum to one (the sky fills any remainder) and
         // everything below is linear in the diffuse term, so blend the SH first and
         // shade once instead of repeating the fresnel/BRDF work per source.
         vec3 atSH[9];
-        pl_probe_blended_sh(tWorldPosition.xyz, n, K, aiActiveProbes, atSH);
+        pl_probe_blended_sh(tRelativePosition.xyz, n, K, aiActiveProbes, atSH);
         vec3 f_diffuse = pl_sh_irradiance(atSH, n) * materialInfo.baseColor;
 
         vec3 f_metal_fresnel_ibl = getIBLGGXFresnel(n, v, materialInfo.perceptualRoughness, materialInfo.baseColor, 1.0, 0);
@@ -135,10 +135,10 @@ void main()
     
     if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_HEIGHT_FOG))
     {
-        outColor = fog(outColor, tViewInfo.tData.tCameraPos.xyz - tWorldPosition.xyz, tViewInfo.tData.tCameraPos.y);
+        outColor = fog(outColor, -tRelativePosition.xyz, tViewInfo.tData.tOrigin.tHigh.y);
     }
     else if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_LINEAR_FOG))
     {
-        outColor = fogLinear(outColor, tViewInfo.tData.tCameraPos.xyz - tWorldPosition.xyz);
+        outColor = fogLinear(outColor, -tRelativePosition.xyz);
     }
 }

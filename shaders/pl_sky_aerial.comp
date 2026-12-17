@@ -64,7 +64,6 @@ void main()
     float depth = textureLod(sampler2D(tDepthImage, tSamplerNearestClamp), tTargetUV, 0.0).r;
 
     bool hasGeometry = depth > 1e-7;
-    vec3 cameraPos = tViewInfo.tData.tCameraPos.xyz;
     float rayDistanceWorld;
     float aerialMaxDistanceAtmosphere = tGpuScene.tData.tAerialInfo.x;
     ivec3 aerialLutSize = textureSize(sampler3D(aerialPerspectiveLut, tSamplerNearestClamp), 0);
@@ -81,9 +80,7 @@ void main()
         vec4 tViewPosition = homoLocation; // homo location
         tViewPosition.xyz = tViewPosition.xyz / tViewPosition.w;
         tViewPosition.w = 1.0;
-        vec4 tWorldPosition = tViewInfo.tData.tCameraViewInv[tObjectInfo.uCameraIndex] * tViewPosition;
-
-        rayDistanceWorld = length(tWorldPosition.xyz - cameraPos);
+        rayDistanceWorld = length(tViewPosition.xyz);
     }
     else
     {
