@@ -64,6 +64,21 @@ get_skinning_matrix(vec4 inJoints0, vec4 inWeights0)
     return skin;
 }
 
+// pl_skeleton_ext uploads transpose(inverse(joint)) after each joint matrix.
+mat3
+get_normal_matrix(vec4 inJoints0, vec4 inWeights0)
+{
+    mat4 normal =
+        inWeights0.x * get_matrix_from_texture(int(inJoints0.x) * 2 + 1) +
+        inWeights0.y * get_matrix_from_texture(int(inJoints0.y) * 2 + 1) +
+        inWeights0.z * get_matrix_from_texture(int(inJoints0.z) * 2 + 1) +
+        inWeights0.w * get_matrix_from_texture(int(inJoints0.w) * 2 + 1);
+    if (normal == mat4(0)) {
+        return mat3(1);
+    }
+    return mat3(normal);
+}
+
 //-----------------------------------------------------------------------------
 // [SECTION] entry
 //-----------------------------------------------------------------------------
@@ -93,7 +108,7 @@ main()
     mat4 skin = get_skinning_matrix(inJoints0, inWeights0);
 
     vec4 outPosition = skin * inPosition;
-    vec3 outNormal = normalize(mat3(skin) * inNormal);
+    vec3 outNormal = normalize(get_normal_matrix(inJoints0, inWeights0) * inNormal);
     vec3 outTangent = normalize(mat3(skin) * inTangent.xyz);
 
     const uint iDestVertexDataOffset = iDestDataStride * iVertexIndex + tObjectInfo.tData.iDestDataOffset;
