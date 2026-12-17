@@ -22,7 +22,7 @@ void main()
     const int iYCoord = int(gl_WorkGroupID.y * 8 + gl_LocalInvocationID.y);
 
     float blurScale = 1.0;
-    float blurStrength = 1.5;
+    float blurStrength = 1.0; // weights below already sum to 1
 
 	float weight[5];
 	weight[0] = 0.227027;

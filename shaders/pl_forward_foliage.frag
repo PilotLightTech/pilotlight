@@ -543,11 +543,13 @@ void main()
             
                 if(bool(tGpuScene.tData.iSceneFlags & PL_SCENE_FLAG_PCF_SHADOWS))
                 {
-                    shadow = filterPCF(
+                    // Single orthographic tile (w = 1): use the 3x3 kernel of the other
+                    // single-tile lights, not the sun's cascade-dependent radius.
+                    shadow = filterPCFSimple(
                         shadowCoord,
                         vec2(tDirectionShadowData.atData[iShadowIndex].fXOffset, tDirectionShadowData.atData[iShadowIndex].fYOffset),
                         tDirectionShadowData.atData[iShadowIndex].iShadowMapTexIdx,
-                        cascadeIndex, shadowReceiver);
+                        shadowReceiver);
                 }
                 else
                 {

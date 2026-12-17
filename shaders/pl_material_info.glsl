@@ -279,12 +279,12 @@ getIridescenceInfo(MaterialInfo info, float u_IridescenceFactor, float u_Iridesc
     info.iridescenceIor = u_IridescenceIor;
     info.iridescenceThickness = u_IridescenceThicknessMaximum;
 
-    if(bool(material.iTextureMappingFlags & PL_HAS_CLEARCOAT_ROUGHNESS_MAP))
+    if(bool(material.iTextureMappingFlags & PL_HAS_IRIDESCENCE_MAP))
     {
         info.iridescenceFactor *= texture(sampler2D(at2DTextures[nonuniformEXT(material.aiTextureIndices[PL_TEXTURE_IRIDESCENCE])], tSamplerLinearRepeat), pl_get_uv(PL_TEXTURE_IRIDESCENCE, iMaterialIndex)).r;
     }
 
-    if(bool(material.iTextureMappingFlags & PL_HAS_CLEARCOAT_ROUGHNESS_MAP))
+    if(bool(material.iTextureMappingFlags & PL_HAS_IRIDESCENCE_THICKNESS_MAP))
     {
         float thicknessSampled = texture(sampler2D(at2DTextures[nonuniformEXT(material.aiTextureIndices[PL_TEXTURE_IRIDESCENCE_THICKNESS])], tSamplerLinearRepeat), pl_get_uv(PL_TEXTURE_IRIDESCENCE_THICKNESS, iMaterialIndex)).g;
         float thickness = mix(u_IridescenceThicknessMinimum, u_IridescenceThicknessMaximum, thicknessSampled);
