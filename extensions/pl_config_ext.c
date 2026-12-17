@@ -563,15 +563,15 @@ pl_config_save_to_disk(const char* pcFileName)
                 break;
             case PL_CONFIG_VAR_TYPE_INT:
                 gptJson->add_string_member(ptNewJsonVar, "type", "int");
-                gptJson->add_bool_member(ptNewJsonVar, "value", ptVar->iValue);
+                gptJson->add_int_member(ptNewJsonVar, "value", ptVar->iValue);
                 break;
             case PL_CONFIG_VAR_TYPE_UINT:
                 gptJson->add_string_member(ptNewJsonVar, "type", "uint");
-                gptJson->add_bool_member(ptNewJsonVar, "value", ptVar->uValue);
+                gptJson->add_uint32_member(ptNewJsonVar, "value", ptVar->uValue);
                 break;
             case PL_CONFIG_VAR_TYPE_DOUBLE:
                 gptJson->add_string_member(ptNewJsonVar, "type", "double");
-                gptJson->add_bool_member(ptNewJsonVar, "value", ptVar->dValue);
+                gptJson->add_double_member(ptNewJsonVar, "value", ptVar->dValue);
                 break;
             case PL_CONFIG_VAR_TYPE_VEC2:
                 gptJson->add_string_member(ptNewJsonVar, "type", "vec2");
