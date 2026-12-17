@@ -124,6 +124,10 @@ void main()
     materialInfo.f90 = vec3(1.0);
     materialInfo.f90_dielectric = materialInfo.f90;
 
+    // Multiple-scattering energy compensation for punctual lights.
+    vec3 tEnergyMetal = pl_specular_energy(tBaseColor.rgb, NdotV, materialInfo.perceptualRoughness);
+    vec3 tEnergyDielectric = pl_specular_energy(materialInfo.f0_dielectric * materialInfo.specularWeight, NdotV, materialInfo.perceptualRoughness);
+
     // LIGHTING
     vec3 f_specular_dielectric = vec3(0.0);
     vec3 f_specular_metal = vec3(0.0);
@@ -340,8 +344,8 @@ void main()
                     l_specular_dielectric = l_specular_metal;
                 }
 
-                l_metal_brdf = metal_fresnel * l_specular_metal;
-                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
+                l_metal_brdf = metal_fresnel * l_specular_metal * tEnergyMetal;
+                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric * tEnergyDielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
 
                 vec3 l_color = mix(l_dielectric_brdf, l_metal_brdf, materialInfo.metallic);
                 color += l_color;
@@ -423,8 +427,8 @@ void main()
                 l_specular_metal = shadow * intensity * NdotL * pl_brdf_specular(materialInfo.alphaRoughness, NdotL, NdotV, NdotH);
                 l_specular_dielectric = l_specular_metal;
 
-                l_metal_brdf = metal_fresnel * l_specular_metal;
-                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
+                l_metal_brdf = metal_fresnel * l_specular_metal * tEnergyMetal;
+                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric * tEnergyDielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
 
                 vec3 l_color = mix(l_dielectric_brdf, l_metal_brdf, materialInfo.metallic);
                 color += l_color;
@@ -500,8 +504,8 @@ void main()
                 l_specular_metal = shadow * intensity * NdotL * pl_brdf_specular(materialInfo.alphaRoughness, NdotL, NdotV, NdotH);
                 l_specular_dielectric = l_specular_metal;
 
-                l_metal_brdf = metal_fresnel * l_specular_metal;
-                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
+                l_metal_brdf = metal_fresnel * l_specular_metal * tEnergyMetal;
+                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric * tEnergyDielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
 
                 vec3 l_color = mix(l_dielectric_brdf, l_metal_brdf, materialInfo.metallic);
                 color += l_color;
@@ -590,8 +594,8 @@ void main()
                 l_specular_metal = shadow * intensity * NdotL * pl_brdf_specular(materialInfo.alphaRoughness, NdotL, NdotV, NdotH);
                 l_specular_dielectric = l_specular_metal;
 
-                l_metal_brdf = metal_fresnel * l_specular_metal;
-                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
+                l_metal_brdf = metal_fresnel * l_specular_metal * tEnergyMetal;
+                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric * tEnergyDielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
 
                 vec3 l_color = mix(l_dielectric_brdf, l_metal_brdf, materialInfo.metallic);
                 color += l_color;

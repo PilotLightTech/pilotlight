@@ -4,25 +4,26 @@
 // math
 #define PL_PI 3.1415926535897932384626433832795
 
-const float GAMMA = 2.2;
-const float INV_GAMMA = 1.0 / GAMMA;
-
 float
 clampedDot(vec3 x, vec3 y)
 {
     return clamp(dot(x, y), 0.0, 1.0);
 }
 
+// sRGB transfer functions (IEC 61966-2-1, piecewise). Colour textures are
+// stored sRGB-encoded in UNORM formats and decoded with these.
 float
 pl_linear_to_srgb(float color)
 {
-    return pow(color, INV_GAMMA);
+    color = max(color, 0.0);
+    return color <= 0.0031308 ? color * 12.92 : 1.055 * pow(color, 1.0 / 2.4) - 0.055;
 }
 
 vec3
 pl_linear_to_srgb(vec3 color)
 {
-    return pow(color, vec3(INV_GAMMA));
+    color = max(color, vec3(0.0));
+    return mix(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, color * 12.92, lessThanEqual(color, vec3(0.0031308)));
 }
 
 vec4
@@ -34,13 +35,13 @@ pl_linear_to_srgb(vec4 color)
 float
 pl_srgb_to_linear(float color)
 {
-    return pow(color, GAMMA);
+    return color <= 0.04045 ? color / 12.92 : pow((color + 0.055) / 1.055, 2.4);
 }
 
 vec3
 pl_srgb_to_linear(vec3 color)
 {
-    return pow(color, vec3(GAMMA));
+    return mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThanEqual(color, vec3(0.04045)));
 }
 
 vec4

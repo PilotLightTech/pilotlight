@@ -75,7 +75,9 @@ main()
             // Taken from: https://bruop.github.io/ibl
             // Shadertoy: https://www.shadertoy.com/view/3lXXDB
             // Terms besides V are from the GGX PDF we're dividing by.
-            float fVPdf = pl_masking_shadowing_ggx(fNdotL, fNdotV, fRoughness) * fVdotH * fNdotL / fNdotH;
+            // The visibility term takes GGX alpha (perceptual roughness squared),
+            // matching the importance sampling above and the runtime BRDF.
+            float fVPdf = pl_masking_shadowing_ggx(fNdotL, fNdotV, fRoughness * fRoughness) * fVdotH * fNdotL / fNdotH;
             // fVPdf /= 4.0;
             float fFc = pow(1.0 - fVdotH, 5.0);
             fA += (1.0 - fFc) * fVPdf;

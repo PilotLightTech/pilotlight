@@ -96,6 +96,18 @@ getIBLGGXFresnel(vec3 n, vec3 v, float roughness, vec3 F0, float specularWeight,
     return FssEss + FmsEms;
 }
 
+// Multiple-scattering energy compensation for punctual GGX lobes (Kulla-Conty,
+// in the form Filament uses). The split-sum LUT gives single-scatter albedo
+// E(F0) = F0*A + B, so E(1) = A + B; scaling the lobe by 1 + F0 (1/E(1) - 1)
+// restores the energy lost to multiple bounces, matching the IBL compensation.
+vec3
+pl_specular_energy(vec3 f0, float NdotV, float perceptualRoughness)
+{
+    vec2 ab = textureLod(sampler2D(at2DTextures[nonuniformEXT(tGpuScene.tData.iBrdfLutIndex)], tSamplerLinearClamp),
+        clamp(vec2(NdotV, perceptualRoughness), vec2(0.0), vec2(1.0)), 0.0).rg;
+    return vec3(1.0) + f0 * (1.0 / max(ab.x + ab.y, 0.0001) - 1.0);
+}
+
 vec3
 getIBLRadianceGGX(vec3 n, vec3 v, float roughness, int u_MipCount, vec3 tRelativePos, int iProbeIndex)
 {

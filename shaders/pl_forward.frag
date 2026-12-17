@@ -346,6 +346,10 @@ void main()
     if(bWater)
         pl_water_interface(v, NdotV, materialInfo.ior, materialInfo.f0_dielectric.r, waterSurface);
 
+    // Multiple-scattering energy compensation for punctual lights.
+    vec3 tEnergyMetal = pl_specular_energy(tBaseColor.rgb, NdotV, materialInfo.perceptualRoughness);
+    vec3 tEnergyDielectric = pl_specular_energy(materialInfo.f0_dielectric * materialInfo.specularWeight, NdotV, materialInfo.perceptualRoughness);
+
     // LIGHTING
     vec3 f_specular_dielectric = vec3(0.0);
     vec3 f_specular_metal = vec3(0.0);
@@ -756,8 +760,8 @@ void main()
                     }
                 }
 
-                l_metal_brdf = metal_fresnel * l_specular_metal;
-                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
+                l_metal_brdf = metal_fresnel * l_specular_metal * tEnergyMetal;
+                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric * tEnergyDielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
 
                 if(bool(material.iMaterialFlags & PL_MATERIAL_SHADER_FLAG_IRIDESCENCE))
                 {
@@ -908,8 +912,8 @@ void main()
                     l_specular_dielectric = l_specular_metal;
                 }
 
-                l_metal_brdf = metal_fresnel * l_specular_metal;
-                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
+                l_metal_brdf = metal_fresnel * l_specular_metal * tEnergyMetal;
+                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric * tEnergyDielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
 
                 if(bool(material.iMaterialFlags & PL_MATERIAL_SHADER_FLAG_IRIDESCENCE))
                 {
@@ -1052,8 +1056,8 @@ void main()
                     l_specular_dielectric = l_specular_metal;
                 }
 
-                l_metal_brdf = metal_fresnel * l_specular_metal;
-                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
+                l_metal_brdf = metal_fresnel * l_specular_metal * tEnergyMetal;
+                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric * tEnergyDielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
 
                 if(bool(material.iMaterialFlags & PL_MATERIAL_SHADER_FLAG_IRIDESCENCE))
                 {
@@ -1210,8 +1214,8 @@ void main()
                     l_specular_dielectric = l_specular_metal;
                 }
 
-                l_metal_brdf = metal_fresnel * l_specular_metal;
-                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
+                l_metal_brdf = metal_fresnel * l_specular_metal * tEnergyMetal;
+                l_dielectric_brdf = mix(l_diffuse, l_specular_dielectric * tEnergyDielectric, dielectric_fresnel); // Do we need to handle vec3 fresnel here?
 
                 if(bool(material.iMaterialFlags & PL_MATERIAL_SHADER_FLAG_IRIDESCENCE))
                 {
@@ -1249,7 +1253,7 @@ void main()
         f_emissive = material.tEmissiveFactor * material.fEmissiveStrength;
         if(bool(material.iTextureMappingFlags & PL_HAS_EMISSIVE_MAP))
         {
-            f_emissive *= pl_srgb_to_linear(texture(sampler2D(at2DTextures[nonuniformEXT(material.aiTextureIndices[PL_TEXTURE_EMISSIVE])], tSamplerLinearRepeat), pl_get_uv(PL_TEXTURE_EMISSIVE, tObjectInfo.tData.iMaterialIndex)).rgb);
+            f_emissive *= pl_srgb_to_linear(texture(sampler2D(at2DTextures[nonuniformEXT(material.aiTextureIndices[PL_TEXTURE_EMISSIVE])], tSamplerLinearRepeat), pl_get_uv(PL_TEXTURE_EMISSIVE, tObjectInfo.tData.iMaterialIndex))).rgb;
         }
     }
 
