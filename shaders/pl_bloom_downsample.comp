@@ -14,24 +14,16 @@ layout(set = 3, binding = 0) uniform PL_DYNAMIC_DATA
     plGpuDynBloomData tData;
 } tDynamicData;
 
-vec3 PowVec3(vec3 v, float p)
-{
-    return vec3(pow(v.x, p), pow(v.y, p), pow(v.z, p));
-}
-
-const float invGamma = 1.0 / 2.2;
-vec3 ToSRGB(vec3 v) { return PowVec3(v, invGamma); }
-
 float RGBToLuminance(vec3 col)
 {
     return dot(col, vec3(0.2126f, 0.7152f, 0.0722f));
 }
 
+// Karis average (Jimenez 2014): weight each 2x2 box by 1 / (1 + luma) so a
+// single very bright texel cannot dominate the first mip and flicker.
 float KarisAverage(vec3 col)
 {
-    // Formula is 1 / (1 + luma)
-    float luma = RGBToLuminance(ToSRGB(col)) * 0.25f;
-    return 1.0f / (1.0f + luma);
+    return 1.0f / (1.0f + RGBToLuminance(col));
 }
 
 void main()
@@ -79,32 +71,36 @@ void main()
     vec3 g = textureLod(sampler2D(source, tSamplerLinearClamp), clamp(uv + texelSize * vec2(-1.5,  1.5), uvMin, uvMax),  0).rgb;
     vec3 i = textureLod(sampler2D(source, tSamplerLinearClamp), clamp(uv + texelSize * vec2(-1.5, -1.5), uvMin, uvMax),  0).rgb;
 
-    // vec3 groups[5];
-    // switch (tDynamicData.tData.iMipLevel)
-    // {
-    // case 0:
-    //     // We are writing to mip 0, so we need to apply Karis average to each block
-    //     // of 4 samples to prevent fireflies (very bright subpixels, leads to pulsating
-    //     // artifacts).
-    //     groups[0] = (a+b+d+e) * (0.125f/4.0f);
-    //     groups[1] = (b+c+e+f) * (0.125f/4.0f);
-    //     groups[2] = (d+e+g+h) * (0.125f/4.0f);
-    //     groups[3] = (e+f+h+i) * (0.125f/4.0f);
-    //     groups[4] = (j+k+l+m) * (0.5f/4.0f);
-    //     groups[0] *= KarisAverage(groups[0]);
-    //     groups[1] *= KarisAverage(groups[1]);
-    //     groups[2] *= KarisAverage(groups[2]);
-    //     groups[3] *= KarisAverage(groups[3]);
-    //     groups[4] *= KarisAverage(groups[4]);
-    //     color = groups[0]+groups[1]+groups[2]+groups[3]+groups[4];
-    //     break;
-    // default:
+    if(tDynamicData.tData.iMipLevel == 0)
+    {
+        // First downsample reads the HDR scene: average the five overlapping
+        // 2x2 boxes separately (centre box 0.5, corner boxes 0.125 each) and
+        // weight each by its Karis factor. Offsets: a(+,+) b(+,0) c(+,-)
+        // d(-,0) f(0,+) g(-,+) h(0,-) i(-,-), at 1.5 texels; j..m at 0.5.
+        vec3 groups[5];
+        groups[0] = (a + b + f + e) * 0.25; // +x +y
+        groups[1] = (b + c + h + e) * 0.25; // +x -y
+        groups[2] = (d + g + f + e) * 0.25; // -x +y
+        groups[3] = (d + i + h + e) * 0.25; // -x -y
+        groups[4] = (j + k + l + m) * 0.25; // centre
+        float weights[5] = float[5](0.125, 0.125, 0.125, 0.125, 0.5);
+        float weightSum = 0.0;
+        for(int n = 0; n < 5; n++)
+        {
+            float w = weights[n] * KarisAverage(groups[n]);
+            color += groups[n] * w;
+            weightSum += w;
+        }
+        // Normalize so uniform regions keep their brightness.
+        color /= max(weightSum, 1e-6);
+    }
+    else
+    {
         color = e*0.125;
         color += (a+c+g+i)*0.03125;
         color += (b+d+f+h)*0.0625;
         color += (j+k+l+m)*0.125;
-    //     break;
-    // }
+    }
 
     color = clamp(color, 0.0, 100.0);
     imageStore(target, iUV, vec4(color, 0));
