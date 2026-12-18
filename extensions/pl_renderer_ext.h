@@ -33,7 +33,7 @@ Index of this file:
         * plBVHI (v0.2.x)
         * plCameraEcsI (v0.1.x)
         * plCameraI (v1.x)
-        * plCollisionI (v0.2.x)
+        * plCollisionI (v0.3.x)
         * plConsoleI (v2.x)
         * plDataRegistryI (v1.x)
         * plDrawI (v4.x)

@@ -5,18 +5,21 @@
 Below is the change log for typical users. Minor and older changes stripped
 away, please see git history for details.
 
-- v0.13.0 (2026-11-xx)(core)                   -added PL_FOURCC helper to pl.inc
+- v0.13.0 (2026-12-18)(core)                   -added PL_FOURCC helper to pl.inc
                                                -renamed "PL_RESERVED_KEY_MOD_SUPER" to "PL_KEY_RESERVED_MOD_SUPER"
+                                               -removed import library support for core & extension APIs (use the API registry)
                       (timer      v1.1.0)      -added "get_raw_time(...)"
-                      (virt. mem. v2.0.0)      -removed optional starting address for commit/reserve
+                      (virt. mem. v2.0.0)      -removed optional starting address for "alloc(...)" & "reserve(...)"
                                                -renamed "uncommit" to "decommit"
                                                -improved backends to be consistent in behavior
                       (file       v2.1.0)      -added binary file streams, temp files, & atomic "replace_file(...)"
                                                -added "reset_directory_info(...)"
                       (window     v2.2.0)      -added resize/close window callbacks
+                                               -applications with a close callback now handle window destruction
                                                -added "set_icon(...)" & "set_title_bar(...)" (custom title bars)
                                                -fixed "PL_FULLSCREEN_MODE_COUNT" enum name
                                                -implemented "PL_FULLSCREEN_MODE_BORDERLESS" (win32, linux, macos)
+                                               -fixed initial main viewport size on X11
                       (ecs        v3.0.0)      -removed default library
                                                -added new component registration requirements (serialization)
                                                -added plEntityId (persistent identification)
@@ -24,6 +27,8 @@ away, please see git history for details.
                                                -removed layer component for now (was unused)
                                                -changed tag component "acName" to interned "pcName"
                                                -added "copy_component(...)" & "clone_entity(...)"
+                                               -added component removal, change tracking, library merging & cloning
+                      (config     v1.2.1)      -fixed int, uint & double values being saved as bools
                       (log        v2.1.0)      -added file logging ("set_file", "flush_file", "close_file", etc.)
                                                -channel names are now copied
                                                -"_API" macros are now the default (i.e. "PL_LOG_INFO_API" -> "PL_LOG_INFO")
@@ -35,24 +40,36 @@ away, please see git history for details.
                       (ui         v2.0.0)      -replaced begin/end collapsing header with "collapsing_header(...)"
                                                -added tree node flags & "stash_layout"/"apply_layout"
                                                -each window now uses its own drawlist
+                                               -renamed "new_frame" to "begin_frame" & replaced "get_draw_list" with "get_draw_lists"
                                                -added docking, menu bars, & settings persistence (pl_ui.ini)
                                                -added multiline text input & native UTF-8 text editing
+                                               -added color pickers, multi-value sliders, drag widgets, & a light theme
+                                               -fixed docking restore, keyboard focus, & child window clipping
                       (draw       v4.0.0)      -text functions now take format strings (& "_va" variants)
-                                               -added advanced primitive api
-                                               -added prefiltered (anti-aliased) lines & path api
+                                               -replaced "add_text_clipped(...)" with "tClipMin" & "tClipMax" in plDrawTextOptions
+                                               -"request_3d_drawlist(...)" now takes flags (use PL_DRAW_LIST_3D_FLAG_NONE for old behavior)
+                                               -added persistent 3D drawlists, "clear_3d_drawlist(...)" & "submit_3d_drawlist_relative(...)"
+                                               -added advanced primitive API & triangle/quad gradients
+                                               -added prefiltered (anti-aliased) lines & path API
                                                -renamed "PL_DRAW_RECT_FLAG_ROUND_CORNERS_All" to "PL_DRAW_RECT_FLAG_ROUND_CORNERS_ALL"
                       (graphics   v3.0.0)      -renamed plSubmitInfo "atWaitSempahores"/"atSignalSempahores" to "atWaitSemaphores"/"atSignalSemaphores"
                                                -added "get_format_as_string(...)" helper
                                                -added optional gpu timing ("set_gpu_timing_enabled", "get_gpu_timings")
                                                -removed unused plRenderPassHandle & plRenderPassLayoutHandle
-                                               -fix wireframe in Metal backend
+                                               -fixed wireframe rendering in Metal backend
+                                               -fixed Vulkan mipmap generation, array texture views, & MSAA resolves on present
+                                               -fixed swapchain issues when rendering to multiple windows
+                      (starter    v2.1.3)      -added PL_STARTER_FLAGS_VALIDATION_OFF to disable graphics validation
                       (job        v2.4.0)      -added "get_thread_count(...)"
                       (vfs        v3.0.0)      -stream positioning functions now return bool
                                                -added "unmount(...)"
                       (pak        v2.0.0)      -added 64 bit file support
                                                -"add_from_memory" & "end_packing" now return bool
                                                -removed obsolete "get_file"
+                                               -stream positioning functions now return bool
+                                               -new archives use format v2, existing v1 archives can still be read
                       (compress   v1.1.1)      -fixed bounds checking issues
+                      (dxt        v2.0.1)      -fixed out-of-bounds reads when compressing partial 4x4 blocks
                       (gpu alloc. v2.0.0)      -changed plDeviceAllocationRange "acName" to "pcName"
                       (json       v1.0.0)      -new json extension (similar to library)
                       (transform  v1.0.0)      -new transform extension
@@ -63,26 +80,56 @@ away, please see git history for details.
                                                -added mesh splitting & generation helpers
                       (texture    v0.1.0)      -new texture extension
                       (asset      v1.0.0)      -new asset extension
+                                               -added asset reload, lookup by type, & change tracking
                       (skeleton   v0.1.0)      -new skeleton extension
                       (gltf       v0.1.0)      -new gltf importer extension (.gltf/.glb, embedded data)
+                                               -fixed duplicate mesh names, embedded texture paths, & invalid animation filenames
                       (stl        v0.1.0)      -new stl importer extension
                       (ik         v0.3.0)      -new ik extension
-                                               -hierarchy order no longer matters!
+                                               -fixed IK updates depending on hierarchy order
+                      (bvh        v0.2.1)      -fixed node bounds & split positions
+                      (collision  v0.3.0)      -added convex shape tests against other convex shapes, triangles, & planes
+                                               -fixed line segment/cylinder intersections
+                      (physics    v0.3.0)      -added scene serialization for rigid bodies & force fields
+                                               -added capsule, cylinder, cone, convex hull, plane, triangle mesh, & terrain colliders
+                      (voxel      v1.0.0)      -added voxel grids, scene voxelization, ray casting, & debug drawing
+                      (path       v1.0.0)      -added incremental A* path finding, walkability tests, & ECS navigation agents
                       (dialog     v0.1.0)      -new dialog extension (ui based file dialogs)
                       (shader lib v0.3.0)      -replaces shader variant extension
                                                -variants now use & cache by "ptAttachmentInfo"
                       (gizmo      v0.2.0)      -added local/world space & snapping
+                                               -fixed scaling in local space
                       (free list  v0.2.0)      -added "grow(...)"
                       (stage      v0.3.0)      -added "grow_buffer(...)"
                       (model loader)           -removed (see gltf & stl importer extensions)
                       (str. intern v3.0.0)     -removed string repo arg & added extended versions
+                                               -fixed interning empty strings
                       (image       v1.2.1)     -fixed "write" to use vfs
                       (resource    v2.0.0)     -removed "pcCacheDirectory" & now REQUIRES VFS has "/cache/textures" mounted
                       (shader      v3.0.0)     -removed "pcCacheOutputDirectory" & now REQUIRES VFS has "/cache/shaders" mounted
-                      (placeholders)           -audio, path, & voxel APIs are now v0.0.0
-                      (renderer)               -added clustered forward/deferred, SSAO, SSGI, contact shadows, FXAA
+                                               -added in-memory & disk caching based on shader source, includes, & compile options
+                      (audio      v0.0.0)      -corrected placeholder API version
+                      (terrain    v0.1.0)      -added CPU height sampling & improved chunk culling
+                      (renderer)               -combined renderer APIs into plRendererI & moved settings and environments to assets
+                                               -added clustered lighting to forward & deferred rendering
+                                               -added SSAO, HBAO, MSAO, SSGI, contact shadows, & FXAA
                                                -added volumetric clouds, water, night sky, & deferred decals
-                      (libs)                   -pl_ds.h v1.1.0, pl_log.h v1.1.0, pl_math.h v1.3.1, pl_profile.h v1.1.0
+                                               -added camera-relative rendering for large scenes
+                                               -added FFT ocean waves, water clipmaps, refraction, & foam
+                                               -split environment probes into reflection probes & diffuse probe volumes
+                                               -added probe baking, a default sky probe, & per-object probe selection
+                                               -added per-submesh material overrides, growable render buffers, & shadow atlas growth
+                                               -moved overlays & gizmos after post-processing
+                                               -improved culling, picking, & GPU memory usage
+                                               -fixed alpha-masked shadows, skinning normals, iridescence, & bloom fireflies
+                                               -fixed glass sampling outside the viewport & bloom bleeding after resizing
+                                               -switched to piecewise sRGB conversion & fixed BRDF lookup table roughness
+                      (sandbox)                -split tools into asset, ECS, & scene tools
+                                               -added "--no-validation" command line option
+                      (general)                -moved Dear ImGui integration to the editor repository & header-only libraries to "libs"
+                                               -added "update_project.py" & removed "gen_distribute.py" and "package.py"
+                      (libs)                   -pl_ds.h v1.1.0, pl_json.h v1.0.5, pl_log.h v1.1.0, pl_math.h v1.3.1, pl_profile.h v1.1.0
+                                               -fixed JSON integer output & matrix/scalar multiplication
 - v0.12.0 (2026-08-17)(renderer)          -add realistic sky/atmosphere rendering
                       (io        v1.2.0)  -added trickled IO support for low framerates
                       (shader    v2.0.1)  -moved shader extension to separate binary (pl_shader_ext.dll/.so/.dylib)

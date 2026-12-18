@@ -24,7 +24,7 @@ Index of this file:
         The provided implementation retrieves the following APIs. Core services
         are included; this lists direct dependencies, not their dependencies.
 
-        * plCollisionI (v0.2.x)
+        * plCollisionI (v0.3.x)
         * plMemoryI (v1.x)
 */
 
@@ -43,7 +43,7 @@ extern "C" {
 // [SECTION] APIs
 //-----------------------------------------------------------------------------
 
-#define plBVHI_version {0, 2, 0}
+#define plBVHI_version {0, 2, 1}
 
 //-----------------------------------------------------------------------------
 // [SECTION] includes

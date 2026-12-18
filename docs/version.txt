@@ -1,4 +1,4 @@
-v0.13.0 WIP
+v0.13.0
 
 -----------------------------------------------------------------------------
                              Versioning
@@ -53,10 +53,10 @@ the API is complete. It just means we won't break what currently exists.
 ## Stable APIs
 
 * Log                 v2.1.0  (pl_log_ext.h)
-* Config              v1.2.0  (pl_config_ext.h)
+* Config              v1.2.1  (pl_config_ext.h)
 * Console             v2.0.0  (pl_console_ext.h)
 * Draw                v4.0.0  (pl_draw_ext.h)
-* DXT                 v2.0.0  (pl_dxt_ext.h)
+* DXT                 v2.0.1  (pl_dxt_ext.h)
 * GPU Allocators      v2.0.0  (pl_gpu_allocators_ext.h)
 * Graphics            v3.0.0  (pl_graphics_ext.h)
 * Image               v1.2.1  (pl_image_ext.h)
@@ -93,9 +93,9 @@ the API is complete. It just means we won't break what currently exists.
 
 ## Nearly Stable APIs
 
-* Bvh                 v0.2.0 (pl_bvh_ext.h)
-* Physics             v0.2.0 (pl_physics_ext.h)
-* Collision           v0.2.0 (pl_collision_ext.h)
+* Bvh                 v0.2.1 (pl_bvh_ext.h)
+* Physics             v0.3.0 (pl_physics_ext.h)
+* Collision           v0.3.0 (pl_collision_ext.h)
 * Mesh Builder        v0.1.0 (pl_mesh_ext.h)
 * Shader Library      v0.3.0 (pl_shader_library_ext.h)
 * Material            v0.2.0 (pl_material_ext.h)
@@ -105,6 +105,8 @@ the API is complete. It just means we won't break what currently exists.
 ## Unstable APIs
 
 * Asset Tools         v0.1.0 (pl_asset_tools_ext.h)
+* ECS Tools           v0.1.0 (pl_ecs_tools_ext.h)
+* Scene Tools         v0.2.0 (pl_scene_tools_ext.h)
 * Camera ECS          v0.1.0 (pl_camera_ext.h)
 * Gizmo               v0.2.0 (pl_gizmo_ext.h)
 * Animation           v0.1.0 (pl_animation_ext.h)

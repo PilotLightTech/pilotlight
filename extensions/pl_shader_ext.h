@@ -72,7 +72,7 @@ extern "C" {
 // [SECTION] APIs
 //-----------------------------------------------------------------------------
 
-#define plShaderI_version {2, 1, 0}
+#define plShaderI_version {3, 0, 0}
 
 //-----------------------------------------------------------------------------
 // [SECTION] forward declarations

@@ -37,9 +37,9 @@ Index of this file:
         * plMaterialI (v0.2.x)
         * plMemoryI (v1.x)
         * plMeshI (v0.2.x)
-        * plPhysicsI (v0.2.x)
-        * plPathI (v1.2.x, optional navigation tools)
-        * plRendererI (v0.4.x)
+        * plPhysicsI (v0.3.x)
+        * plPathI (v1.0.x, optional navigation tools)
+        * plRendererI (v0.3.x)
         * plResourceI (v2.x)
         * plScriptI (v0.1.x)
         * plSkeletonI (v0.1.x)
@@ -47,7 +47,7 @@ Index of this file:
         * plTextureI (v0.1.x)
         * plTransformI (v1.x)
         * plUiI (v2.x)
-        * plVoxelI (v1.1.x, optional navigation tools)
+        * plVoxelI (v1.0.x, optional navigation tools)
 */
 
 //-----------------------------------------------------------------------------

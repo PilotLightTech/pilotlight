@@ -29,7 +29,7 @@ Index of this file:
         * plBVHI (v0.2.x)
         * plCameraEcsI (v0.1.x)
         * plCameraI (v1.x)
-        * plCollisionI (v0.2.x)
+        * plCollisionI (v0.3.x)
         * plCompressI (v1.x)
         * plConfigI (v1.x)
         * plConsoleI (v2.x)
@@ -61,8 +61,8 @@ Index of this file:
         * plMeshBuilderI (v0.1.x)
         * plMeshI (v0.2.x)
         * plPakI (v2.x)
-        * plPathI (v0.0.x)
-        * plPhysicsI (v0.2.x)
+        * plPathI (v1.0.x)
+        * plPhysicsI (v0.3.x)
         * plProfileI (v2.x)
         * plRectPackI (v2.x)
         * plRendererI (v0.3.x)
@@ -86,7 +86,7 @@ Index of this file:
         * plUiI (v2.x)
         * plVfsI (v3.x)
         * plVirtualMemoryI (v2.x)
-        * plVoxelI (v0.0.x)
+        * plVoxelI (v1.0.x)
         * plWindowI (v2.x)
 
     The unity module registers its bundled extensions itself. This list also

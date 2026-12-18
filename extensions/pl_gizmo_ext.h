@@ -24,7 +24,7 @@ Index of this file:
         The provided implementation retrieves the following APIs. Core services
         are included; this lists direct dependencies, not their dependencies.
 
-        * plCollisionI (v0.2.x)
+        * plCollisionI (v0.3.x)
         * plDataRegistryI (v1.x)
         * plDrawI (v4.x)
         * plEcsI (v3.x)
