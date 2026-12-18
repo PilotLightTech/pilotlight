@@ -279,12 +279,31 @@ getVolumeTransmissionRay(vec3 n, vec3 v, float thickness, float ior, mat4 modelM
 }
 
 vec3
-getTransmissionSample(vec2 fragCoord, float roughness, float ior)
+getTransmissionSample(vec4 clip, float roughness, float ior)
 {
-    ivec2 u_TransmissionFramebufferSize = textureSize(sampler2D(at2DTextures[nonuniformEXT(tViewInfo.tData.iTransmissionFrameBufferIndex)], tSamplerLinearClamp), 0);
-    float framebufferLod = log2(float(u_TransmissionFramebufferSize.x)) * applyIorToRoughness(roughness, ior);
-    vec3 transmittedLight = textureLod(sampler2D(at2DTextures[nonuniformEXT(tViewInfo.tData.iTransmissionFrameBufferIndex)], tSamplerLinearClamp), fragCoord.xy, framebufferLod).rgb;
-    return transmittedLight;
+    int index = tViewInfo.tData.iTransmissionFrameBufferIndex;
+    ivec2 size = textureSize(sampler2D(at2DTextures[nonuniformEXT(index)], tSamplerLinearClamp), 0);
+    ivec2 viewport = ivec2(tViewInfo.tData.tViewportSize.xy);
+    vec2 pixel = clip.w > 0.0 ? (clip.xy / clip.w * 0.5 + 0.5) * vec2(viewport) : gl_FragCoord.xy;
+
+    // Ease refraction toward the screen edge so off-screen rays do not all
+    // repeat the last row or column. Full offsets survive with room to spare.
+    vec2 offset = pixel - gl_FragCoord.xy;
+    vec2 room = mix(gl_FragCoord.xy, vec2(viewport) - gl_FragCoord.xy, greaterThan(offset, vec2(0.0)));
+    vec2 weight = min(0.5 * room / max(abs(offset), vec2(0.001)), vec2(1.0));
+    pixel = gl_FragCoord.xy + offset * weight * (2.0 - weight);
+
+    // Only the top-left viewport was copied. Clamp at the coarser mip used by
+    // trilinear filtering, since the sampler clamps to the whole allocation.
+    // An odd-sized linear blit can read through source texel 2*i + 2, so
+    // each level retains at least (valid + 1) / 2 - 1 fully copied texels.
+    int maxLod = max(findMSB(min(viewport.x, viewport.y) + 1) - 1, 0);
+    float lod = min(log2(float(size.x)) * applyIorToRoughness(roughness, ior), float(maxLod));
+    int level = int(ceil(lod));
+    ivec2 valid = ((viewport + 1) >> level) - 1;
+    vec2 uvMax = (vec2(valid) - 0.5) / vec2(size >> level);
+    vec2 uv = clamp(pixel / vec2(size), 0.5 / vec2(size), uvMax);
+    return textureLod(sampler2D(at2DTextures[nonuniformEXT(index)], tSamplerLinearClamp), uv, lod).rgb;
 }
 
 vec3
@@ -308,17 +327,8 @@ getIBLVolumeRefraction(bool bDispersion, vec3 n, vec3 v, float perceptualRoughne
             transmissionRayLength = length(transmissionRay);
             vec3 refractedRayExit = position + transmissionRay;
 
-            // Project refracted vector on the framebuffer, while mapping to normalized device coordinates.
-            vec4 ndcPos = projMatrix * viewMatrix * vec4(refractedRayExit, 1.0);
-            vec2 refractionCoords = ndcPos.xy / ndcPos.w;
-            ivec2 u_TransmissionFramebufferSize = textureSize(sampler2D(at2DTextures[nonuniformEXT(tViewInfo.tData.iTransmissionFrameBufferIndex)], tSamplerLinearClamp), 0);
-            vec2 fac = tViewInfo.tData.tViewportSize.xy / vec2(float(u_TransmissionFramebufferSize.x), float(u_TransmissionFramebufferSize.y)); 
-            refractionCoords += 1.0;
-            refractionCoords /= 2.0;
-            refractionCoords *= fac;
-
-            // Sample framebuffer to get pixel the refracted ray hits for this color channel.
-            transmittedLight[i] = getTransmissionSample(refractionCoords, perceptualRoughness, iors[i])[i];
+            vec4 clip = projMatrix * viewMatrix * vec4(refractedRayExit, 1.0);
+            transmittedLight[i] = getTransmissionSample(clip, perceptualRoughness, iors[i])[i];
         }
     }
     else
@@ -328,21 +338,8 @@ getIBLVolumeRefraction(bool bDispersion, vec3 n, vec3 v, float perceptualRoughne
         transmissionRayLength = length(transmissionRay);
         vec3 refractedRayExit = position + transmissionRay;
 
-        // Project refracted vector on the framebuffer, while mapping to normalized device coordinates.
-        vec4 ndcPos = projMatrix * viewMatrix * vec4(refractedRayExit, 1.0);
-        vec2 refractionCoords = ndcPos.xy / ndcPos.w;
-        ivec2 u_TransmissionFramebufferSize = textureSize(sampler2D(at2DTextures[nonuniformEXT(tViewInfo.tData.iTransmissionFrameBufferIndex)], tSamplerLinearClamp), 0);
-
-        vec2 fac = tViewInfo.tData.tViewportSize.xy / vec2(float(u_TransmissionFramebufferSize.x), float(u_TransmissionFramebufferSize.y)); 
-
-        // 
-        refractionCoords += 1.0;
-        refractionCoords /= 2.0;
-        refractionCoords *= fac;
-
-        // Sample framebuffer to get pixel the refracted ray hits.
-        transmittedLight = getTransmissionSample(refractionCoords, perceptualRoughness, ior);
-
+        vec4 clip = projMatrix * viewMatrix * vec4(refractedRayExit, 1.0);
+        transmittedLight = getTransmissionSample(clip, perceptualRoughness, ior);
     }
     // The snapshot already contains camera-side clouds. Recover the light
     // behind them before tinting it; the forward pass applies foreground once.
