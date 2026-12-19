@@ -219,7 +219,7 @@ with pl.project("pilotlight"):
                                                     "xkbcommon", "xcb-cursor", "xcb-xfixes", "xcb-keysyms", "pthread")
                     add_unix_shader_libraries("gcc")
                     pl.add_include_directories('$VULKAN_SDK/include', '/usr/include/vulkan')
-                    pl.add_linker_flags("-lstdc++", "-lm", "-lpthread")
+                    pl.add_linker_flags("-lstdc++", "-lstdc++fs", "-lm", "-lpthread")
 
             # macos
             with pl.platform("Darwin"):
@@ -250,7 +250,7 @@ with pl.project("pilotlight"):
                                                     "xkbcommon", "xcb-cursor", "xcb-xfixes", "xcb-keysyms", "pthread")
                     add_unix_shader_libraries("gcc")
                     pl.add_include_directories('$VULKAN_SDK/include', '/usr/include/vulkan')
-                    pl.add_linker_flags("-lstdc++", "-lm", "-lpthread")
+                    pl.add_linker_flags("-lstdc++", "-lstdc++fs", "-lm", "-lpthread")
 
             # macos
             with pl.platform("Darwin"):
