@@ -684,9 +684,22 @@ pl_window_set_fullscreen(plWindow* ptWindow, const plFullScreenDesc* tDesc)
 {
     if(tDesc->tMode == PL_FULLSCREEN_MODE_EXCLUSIVE) // would need RandR video mode changes
         return false;
-    if(tDesc->tMode == PL_FULLSCREEN_MODE_BORDERLESS && !pl__x11_wm_supports("_NET_WM_STATE_FULLSCREEN"))
-        return false;
     plWindowData* ptData = ptWindow->_pBackendData;
+    if(tDesc->tMode == PL_FULLSCREEN_MODE_BORDERLESS && !pl__x11_wm_supports("_NET_WM_STATE_FULLSCREEN"))
+    {
+        // No WM support (e.g. bare X): drop decorations and cover the X screen ourselves.
+        xcb_connection_t* c = ptData->ptConnection;
+        const xcb_window_t tTopLevel = ptData->tFrame ? ptData->tFrame : ptData->tWindow;
+        const xcb_atom_t tMotif = pl__intern_atom("_MOTIF_WM_HINTS");
+        const uint32_t auHints[] = {2, 0, 0, 0, 0}; // MWM_HINTS_DECORATIONS, decorations = none
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, tTopLevel, tMotif, tMotif, 32, 5, auHints);
+        const uint32_t auGeometry[] = {0, 0, gptPlatformExtCtx->ptScreen->width_in_pixels,
+            gptPlatformExtCtx->ptScreen->height_in_pixels, XCB_STACK_MODE_ABOVE};
+        xcb_configure_window(c, tTopLevel, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
+            XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT | XCB_CONFIG_WINDOW_STACK_MODE, auGeometry);
+        xcb_flush(c);
+        return true;
+    }
     ptData->bFullscreen = tDesc->tMode == PL_FULLSCREEN_MODE_BORDERLESS;
     ptWindow->_iRequestedMonitor = tDesc->iMonitor;
     pl__x11_apply_fullscreen(ptWindow);
