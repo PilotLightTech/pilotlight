@@ -207,7 +207,9 @@ void main()
         vec3 l = normalize(pointToLight);   // Direction from surface point to light
         vec3 h = normalize(l + v);          // Direction of the vector between l and v, called halfway vector
         float NdotL = clampedDot(n, l);
-        float NdotV = clampedDot(n, v);
+        // Normal maps can tilt n away from the viewer. Keep a small NdotV there so the
+        // specular term stays continuous instead of dropping to diffuse only.
+        float NdotV = max(clampedDot(n, v), 1e-3);
 
         vec3 dielectric_fresnel = pl_fresnel_schlick(materialInfo.f0_dielectric * materialInfo.specularWeight, materialInfo.f90_dielectric, abs(clampedDot(v, h)));
         vec3 metal_fresnel = pl_fresnel_schlick(materialInfo.baseColor, vec3(1.0), abs(clampedDot(v, h)));

@@ -402,6 +402,18 @@ plShadowReceiver pl_shadow_receiver(mat4 lightMatrix, vec4 clip, float uvScale, 
         gradient = vec2(a.z*b.y - a.y*b.z, a.x*b.z - a.z*b.x) / det;
     if(any(isnan(gradient)) || any(isinf(gradient)))
         gradient = vec2(0.0);
+
+    // A receiver nearly edge-on to the light has an unbounded slope, and derivatives
+    // across a silhouette are arbitrary. Extrapolating either by a texel can step past
+    // the occluder, so limit the slope to 16 world units of depth per unit across the light.
+    // Scales use the same w^2 factor as a and b, so this holds for perspective lights too.
+    vec3 rowX = vec3(lightMatrix[0].x, lightMatrix[1].x, lightMatrix[2].x);
+    vec3 rowZ = vec3(lightMatrix[0].z, lightMatrix[1].z, lightMatrix[2].z);
+    vec3 rowW = vec3(lightMatrix[0].w, lightMatrix[1].w, lightMatrix[2].w);
+    float uvPerUnit    = length(rowX * clip.w - clip.x * rowW) * uvScale;
+    float depthPerUnit = length(rowZ * clip.w - clip.z * rowW);
+    float maxGradient  = 16.0 * depthPerUnit / max(uvPerUnit, 1e-20);
+    gradient *= min(1.0, maxGradient / max(length(gradient), 1e-20));
     return plShadowReceiver(gradient, tileScale);
 }
 
