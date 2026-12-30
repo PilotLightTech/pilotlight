@@ -424,7 +424,8 @@ with pl.project("pilotlight"):
                 with pl.compiler("clang"):
                     pl.add_dynamic_link_libraries("pthread", "vulkan")
                     pl.add_include_directories('$VULKAN_SDK/include')
-                    pl.add_linker_flags('-L$VULKAN_SDK/lib')
+                    # The Vulkan loader uses @rpath, so it needs a runtime search path too.
+                    pl.add_link_directories('${VULKAN_SDK:-/usr/local}/lib')
 
         with pl.configuration("test"):
 

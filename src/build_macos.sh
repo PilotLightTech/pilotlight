@@ -2343,9 +2343,9 @@ fi
 PL_RESULT=${BOLD}${GREEN}Successful.${NC}
 PL_DEFINES="-DPL_VULKAN_BACKEND -DPL_PLATFORM_APPLE -D_DEBUG -DPL_CONFIG_DEBUG "
 PL_INCLUDE_DIRECTORIES="-I../sandbox -I../src -I../shaders -I../libs -I../extensions -I../out -I$VULKAN_SDK/include "
-PL_LINK_DIRECTORIES=""
+PL_LINK_DIRECTORIES="-L${VULKAN_SDK:-/usr/local}/lib -Wl,-rpath,${VULKAN_SDK:-/usr/local}/lib "
 PL_COMPILER_FLAGS="-std=c99 -fmodules -ObjC -fPIC --debug -g "
-PL_LINKER_FLAGS="-L../out -Wl,-rpath,@loader_path -L/usr/local/lib -L$VULKAN_SDK/lib "
+PL_LINKER_FLAGS="-L../out -Wl,-rpath,@loader_path -L/usr/local/lib "
 PL_STATIC_LINK_LIBRARIES=""
 PL_DYNAMIC_LINK_LIBRARIES="-lpthread -lvulkan "
 PL_SOURCES="../extensions/pl_graphics_ext.c "
